@@ -6,8 +6,12 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.29.0";
+  var NZGS_PHONE_VER = "2.29.1";
   /*NZGS_NOTICE_BEGIN
+v2.29.1 更新：
+· 修复角色版本切换面板报错「ryIsOn is not defined」；补齐跨窗口 `nzgs-rongyan-toggle` 实时刷新联动。
+· 修复桌面状态栏（v3.1）与旧版手机状态栏（v1.0）勾选【容妍】无法同步世界书的 Bug（原误用异步 `.then` 调用同步接口 `getCharWorldbookNames`），并新增旧版手机状态栏顶栏容妍勾选开关。
+· 强化悬浮小手机世界书同步：自动按 `v15 > v14 > ...` 回退查找含 `[人物]容妍` 的世界书、不可变克隆 `strategy`、调用 `saveWorldInfo` 立即存盘，并弹出成功/缺失提示。
 v2.29.0 更新：
 · 【容妍】升级为可勾选可选支线（默认关闭）：勾选后高中篇与大学篇均可激活容妍世界书与 RUBY，未勾选时保持关闭不占 Token，并在桌面状态栏、旧版手机状态栏与悬浮小手机全页面置灰不可点击！
 · 三端（角色版本切换面板 / 状态栏顶栏 / 悬浮小手机）勾选状态实时双向联动。
@@ -1119,7 +1123,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.29.0 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.29.1 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -5044,34 +5048,126 @@ NZGS_NOTICE_END*/
     }
     return false;
   }
+  function rankRyWbName(name) {
+    var s = String(name || '');
+    if (s.indexOf('逆转高三') === -1) return 0;
+    var m = s.match(/v(\d+)/i);
+    if (m) return 100 + parseInt(m[1], 10) * 10;
+    if (s.indexOf('切换版') !== -1) return 40;
+    return 20;
+  }
+  async function persistWbImmediate(bookName) {
+    try {
+      var st = hostWin && hostWin.SillyTavern;
+      var ctx = st && typeof st.getContext === 'function' ? st.getContext() : null;
+      if (ctx && typeof ctx.loadWorldInfo === 'function' && typeof ctx.saveWorldInfo === 'function') {
+        var data = await ctx.loadWorldInfo(bookName);
+        if (data) await ctx.saveWorldInfo(bookName, data, true);
+      }
+    } catch (_) {}
+  }
+  async function resolveRongYanBookName() {
+    var cands = [];
+    function addCand(n) {
+      var s = String(n || '').trim();
+      if (s && cands.indexOf(s) === -1) cands.push(s);
+    }
+    if (wbCache && wbCache.primaryBook) addCand(wbCache.primaryBook);
+    var gbn = findHostFn('getCharWorldbookNames');
+    if (gbn) {
+      try {
+        var bn = await Promise.resolve(gbn('current'));
+        if (bn && bn.primary) addCand(bn.primary);
+        if (bn && Array.isArray(bn.additional)) bn.additional.forEach(addCand);
+      } catch (_) {}
+    }
+    var gchat = findHostFn('getChatWorldbookName');
+    if (gchat) {
+      try { addCand(await Promise.resolve(gchat('current'))); } catch (_) {}
+    }
+    var gAll = findHostFn('getWorldbookNames');
+    if (gAll) {
+      try {
+        var all = await Promise.resolve(gAll());
+        if (Array.isArray(all)) {
+          all.slice().sort(function (a, b) { return rankRyWbName(b) - rankRyWbName(a); }).forEach(addCand);
+        }
+      } catch (_) {}
+    }
+    if (!cands.length) return '';
+    var gWb = findHostFn('getWorldbook');
+    if (!gWb) return cands[0];
+    for (var i = 0; i < cands.length; i++) {
+      try {
+        var entries = await Promise.resolve(gWb(cands[i]));
+        if (Array.isArray(entries)) {
+          for (var j = 0; j < entries.length; j++) {
+            var nm = String((entries[j] && (entries[j].name || entries[j].comment)) || '').trim();
+            if (nm === '[人物]容妍') return cands[i];
+          }
+        }
+      } catch (_) {}
+    }
+    return '';
+  }
   async function syncRongYanWorldbookState(enabled) {
     var on = !!enabled;
-    var bkName = (wbCache && wbCache.primaryBook) || '';
-    var gbn = findHostFn('getCharWorldbookNames');
     var uwb = findHostFn('updateWorldbookWith');
-    if (!bkName && gbn) {
-      try { var bn = await gbn('current'); bkName = (bn && bn.primary) || ''; } catch (_) {}
+    if (!uwb) {
+      try {
+        var sw = hostWin && hostWin.__NZGS_VERSION_SWITCHER__;
+        if (sw && typeof sw.setRongYan === 'function') {
+          await sw.setRongYan(on);
+          await loadBoundWorldbook();
+          return true;
+        }
+      } catch (_) {}
+      try { showPhoneToast('容妍支线 · 提示', '缺少 updateWorldbookWith，请检查酒馆助手版本', null); } catch (_) {}
+      return false;
     }
-    if (!bkName || !uwb) return false;
+    var bkName = await resolveRongYanBookName();
+    if (!bkName) {
+      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v15', null); } catch (_) {}
+      try {
+        var tWarn = hostWin && hostWin.toastr;
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v15」', '逆转高三 · 容妍支线');
+      } catch (_) {}
+      return false;
+    }
     try {
+      var touched = 0;
       await uwb(bkName, function (entries) {
         entries.forEach(function (e) {
           var nm = String((e && (e.name || e.comment)) || '').trim();
           if (nm === '[人物]容妍' || nm === '[人物]容妍nsfw' || nm === '[角色外挂]容妍·许风灵与许愿系统') {
             if ('enabled' in e || !('disable' in e)) e.enabled = on;
             if ('disable' in e) e.disable = !on;
+            touched++;
           } else if (nm === '容妍内心分析' || nm === '风灵许愿系统记录') {
             var k = nm === '容妍内心分析' ? (on ? '【容妍内心分析】' : '【容妍内心分析_未启用】') : (on ? '【风灵许愿系统记录】' : '【风灵许愿系统记录_未启用】');
-            if (e.strategy && typeof e.strategy === 'object') e.strategy.keys = [k];
+            if ('enabled' in e || !('disable' in e)) e.enabled = false;
+            if ('disable' in e) e.disable = true;
+            if (e.strategy && typeof e.strategy === 'object') e.strategy = Object.assign({}, e.strategy, { keys: [k] });
             if ('keys' in e) e.keys = [k];
             if ('key' in e) e.key = [k];
+            touched++;
           }
         });
         return entries;
       }, { render: 'immediate' });
+      await persistWbImmediate(bkName);
       await loadBoundWorldbook();
-      return true;
-    } catch (_) {
+      if (touched > 0) {
+        try { showPhoneToast('容妍支线已' + (on ? '开启' : '关闭'), '已同步世界书：' + bkName + '（' + touched + '条）', null); } catch (_) {}
+        try {
+          var tOk = hostWin && hostWin.toastr;
+          if (tOk && typeof tOk.success === 'function') tOk.success('容妍支线已' + (on ? '开启' : '关闭') + '（已同步世界书：' + bkName + '）', '逆转高三 · 容妍支线');
+        } catch (_) {}
+        return true;
+      }
+      return false;
+    } catch (err) {
+      try { showPhoneToast('容妍支线 · 同步失败', String((err && err.message) || err), null); } catch (_) {}
       return false;
     }
   }
