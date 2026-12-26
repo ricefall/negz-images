@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.30.1";
+  var NZGS_PHONE_VER = "2.30.2";
   /*NZGS_NOTICE_BEGIN
+v2.30.2 更新：
+· 朋友圈全面联动全部聊天记忆：刷新朋友圈、发朋友圈与评论互动每次都会带上**全部角色的微信聊天记录**与**全部角色的小手机聊天总结**（附防串台规则，各角色自然承接自己私聊/群聊话题）。
+· 单独将朋友圈的数据库纪要总数降为 **30 条**（取最新 30 条，避免无关上下文臃肿；私聊/群聊/主动推送仍保持 **100 条**不变）。
 v2.30.1 更新：
 · 全面升级小手机聊天总结：改为与正文纪要同等详细程度的 6 栏结构化详录（时间与场景背景 / 逐件编号「起因→经过→结果」详细事件记录 / 关键原话摘录 / 约定与待办状态 / 关系称呼情绪转折 / 知识边界），输出上限由 900 提升至 2200 tokens（600~1500 字，宁详勿漏）。
 · 新总结严禁删除旧总结：采用双源（世界书现存 + `wbSummaries` 镜像）严格追加合并（`第1期 / 第2期 / ...` 分期留存），写入后立即调用 `saveWorldInfo(..., true)` 落盘防丢失！
@@ -1132,7 +1135,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.30.1 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.30.2 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -1158,6 +1161,7 @@ NZGS_NOTICE_END*/
   var WORLDBOOK_MOMENTS_MAX = 20;
   var RECENT_WB_MAX_MSGS = 50;
   var MAX_MOMENTS = 50;
+  var MOMENTS_CHRONICLE_LIMIT = 30;
   var HIGH_SCHOOL_ROSTER = ['沈静婉', '沈星瑶', '沈念安', '林若微', '夏星璃', '唐燃', '沈星洛', '沈葵', '千问大小姐', '林知音', '程砚', '季明轩'];
   var UNIVERSITY_ONLY_CHARS = ['陈万万', '月清星', '王落梅', '七海娜娜美'];
   var EVENT_UNLOCK_CHARS = ['殇殇', '笙笙', '容妍'];
@@ -3534,8 +3538,11 @@ NZGS_NOTICE_END*/
     }
     var total = items.length;
     var recent = total > maxN ? items.slice(total - maxN) : items;
-    chronicleCache = { source: sourceTags.length ? sourceTags.join(' + ') : '未检测到纪要表数据', total: total, items: recent, loadedAt: Date.now() };
-    return { source: chronicleCache.source, total: total, items: recent };
+    var srcLabel = sourceTags.length ? sourceTags.join(' + ') : '未检测到纪要表数据';
+    if (maxN >= 100) {
+      chronicleCache = { source: srcLabel, total: total, items: recent, loadedAt: Date.now() };
+    }
+    return { source: srcLabel, total: total, items: recent };
   }
 
   function isSummaryOutlineSheet(key, sheet) {
@@ -3947,15 +3954,16 @@ NZGS_NOTICE_END*/
       out.sort(function (a, b) { return Number(a.seq || 0) - Number(b.seq || 0); });
       return out;
     },
-    pullExternalDbContext: async function (targetNames) {
+    pullExternalDbContext: async function (targetNames, chronicleLimit) {
       var mode = phoneSettings.memoryCompatMode || 'shujuku';
       if (mode === 'none' || !phoneSettings.dbAdapterEnabled) return '';
       if (mode === 'baibaibook') {
         return formatBaiBaiBookContext(targetNames);
       }
+      var chLimit = clamp(Number(chronicleLimit) || 100, 1, 200);
       var parts = [];
       try {
-        var ch = await readRecentChronicles(100);
+        var ch = await readRecentChronicles(chLimit);
         if (ch.items && ch.items.length) {
           var fullRows = ch.items.map(function (r) {
             var meta = [r.code];
@@ -5385,6 +5393,62 @@ NZGS_NOTICE_END*/
     ].filter(Boolean).join('\n\n');
     return { text: text, wbCtx: wbCtx };
   }
+  function buildAllPhoneMemoryContextForMoments() {
+    var uName = '我';
+    try { uName = (getUserPersonaProfile && getUserPersonaProfile().name) || '我'; } catch (_) {}
+    // 1) 汇总全部角色与群聊的小手机聊天总结（世界书 summaryEntries + chatState.wbSummaries 镜像去重合并）
+    var sumBlocks = [];
+    var seenTitle = {};
+    var wbSums = (wbCache && Array.isArray(wbCache.summaryEntries)) ? wbCache.summaryEntries : [];
+    wbSums.forEach(function (e) {
+      if (!e || !e.name) return;
+      var txt = String(e.content || '').trim();
+      if (!txt || seenTitle[e.name]) return;
+      seenTitle[e.name] = true;
+      sumBlocks.push('### ' + e.name + '\n' + txt);
+    });
+    var localSums = (chatState && chatState.wbSummaries && typeof chatState.wbSummaries === 'object') ? chatState.wbSummaries : {};
+    Object.keys(localSums).forEach(function (tName) {
+      if (seenTitle[tName]) return;
+      var spec = localSums[tName];
+      var txt = String((spec && typeof spec === 'object' ? spec.content : spec) || '').trim();
+      if (!txt) return;
+      seenTitle[tName] = true;
+      sumBlocks.push('### ' + tName + '\n' + txt);
+    });
+
+    // 2) 汇总全部角色与群聊的微信聊天记录
+    var logBlocks = [];
+    var dms = (chatState && chatState.dm && typeof chatState.dm === 'object') ? chatState.dm : {};
+    Object.keys(dms).forEach(function (cname) {
+      var msgs = Array.isArray(dms[cname]) ? dms[cname].filter(Boolean) : [];
+      if (!msgs.length) return;
+      var lines = msgs.map(function (m) {
+        var body = m.role === 'user' ? String(m.text || '') : healRawJsonBubbleText(m.text);
+        return '[' + fmtShortTime(m.ts, m.storyTime) + '] ' + (m.role === 'user' ? uName : cname) + '：' + body;
+      });
+      logBlocks.push('### 私聊·' + cname + '（共 ' + msgs.length + ' 条）\n' + lines.join('\n'));
+    });
+    var grps = (chatState && chatState.groups && typeof chatState.groups === 'object') ? chatState.groups : {};
+    Object.keys(grps).forEach(function (gid) {
+      var g = grps[gid];
+      if (!g || !Array.isArray(g.messages)) return;
+      var msgs = g.messages.filter(Boolean);
+      if (!msgs.length) return;
+      var memStr = Array.isArray(g.members) && g.members.length ? ('成员：' + g.members.join('、') + '，') : '';
+      var lines = msgs.map(function (m) {
+        var body = m.role === 'user' ? String(m.text || '') : healRawJsonBubbleText(m.text);
+        return '[' + fmtShortTime(m.ts, m.storyTime) + '] ' + (m.role === 'user' ? uName : (m.sender || '成员')) + '：' + body;
+      });
+      logBlocks.push('### 群聊·' + (g.name || gid) + '（' + memStr + '共 ' + msgs.length + ' 条）\n' + lines.join('\n'));
+    });
+
+    return {
+      uName: uName,
+      summariesText: sumBlocks.join('\n\n'),
+      chatLogsText: logBlocks.join('\n\n')
+    };
+  }
   async function refreshMoments() {
     if (momentsBusy) return [];
     momentsBusy = true;
@@ -5398,16 +5462,17 @@ NZGS_NOTICE_END*/
       var dateStr = String(timeInfo['日期'] || '未知日期') + ' · ' + String(timeInfo['时段'] || '');
       var storyCtx = getMainStoryContext(5);
       var extDbCtx = '';
-      try { extDbCtx = await DBAdapter.pullExternalDbContext(picked); } catch (_) {}
+      try { extDbCtx = await DBAdapter.pullExternalDbContext(picked, MOMENTS_CHRONICLE_LIMIT); } catch (_) {}
       var fullRoleCtx = await buildFullMultiCharContext(picked, (storyCtx.text || '') + ' ' + (extDbCtx || ''), true);
       var prevSnaps = (chatState.moments || []).slice(0, 6).map(function (p) { return '- ' + p.author + '：' + p.text.slice(0, 40); }).join('\n');
-      var wbSum = (fullRoleCtx.wbCtx && fullRoleCtx.wbCtx.summary) || '';
+      var allPhoneMem = buildAllPhoneMemoryContextForMoments();
       var prompt = [
         '请为《逆转高三》小手机「微信朋友圈」一次性生成恰好 4 条不同角色刚刚发布的新鲜动态。',
         '【当前时间】' + dateStr + ' | 【指定发帖角色（尽量每人1条）】' + picked.join('、'),
         '【可点赞/评论的全体合法角色名单】' + roster.join('、'),
         fullRoleCtx.text || '',
-        wbSum ? ('【世界书·小手机历史总结】\n' + wbSum) : '',
+        allPhoneMem.summariesText ? ('【全部角色的小手机聊天总结（含全部私聊与群聊历史总结）】\n' + allPhoneMem.summariesText) : '',
+        allPhoneMem.chatLogsText ? ('【全部角色的近期微信聊天记录（含全部私聊与群聊；防串台规则：私聊仅 ' + allPhoneMem.uName + ' 与该角色本人知情，其他角色不可提及他人私聊，该角色本人可自然承接聊天话题与情绪）】\n' + allPhoneMem.chatLogsText) : '',
         extDbCtx || '',
         storyCtx.text ? ('【正文最近' + storyCtx.aiCount + '轮剧情（请自然贴合最新时间线与事件）】\n' + storyCtx.text) : '',
         prevSnaps ? ('【已有旧动态（请勿重复内容）】\n' + prevSnaps) : '',
@@ -5455,9 +5520,9 @@ NZGS_NOTICE_END*/
       var dateStr = String(timeInfo['日期'] || '未知日期') + ' · ' + String(timeInfo['时段'] || '');
       var storyCtx = getMainStoryContext(5);
       var extDbCtx = '';
-      try { extDbCtx = await DBAdapter.pullExternalDbContext(digestNames); } catch (_) {}
+      try { extDbCtx = await DBAdapter.pullExternalDbContext(digestNames, MOMENTS_CHRONICLE_LIMIT); } catch (_) {}
       var fullRoleCtx = await buildFullMultiCharContext(digestNames, (post.text || '') + ' ' + (triggerCommentText || '') + ' ' + (storyCtx.text || '') + ' ' + (extDbCtx || ''), true);
-      var wbSum = (fullRoleCtx.wbCtx && fullRoleCtx.wbCtx.summary) || '';
+      var allPhoneMem = buildAllPhoneMemoryContextForMoments();
       var existingC = (post.comments || []).slice(-6).map(function (c) {
         return c.author + (c.replyTo ? (' 回复 ' + c.replyTo) : '') + '：' + c.text;
       }).join('\n');
@@ -5465,7 +5530,8 @@ NZGS_NOTICE_END*/
         triggerCommentText ? '请为以下朋友圈中 <user> 刚发出的新评论生成 1-3 条角色回复评论和可选点赞。' : '请为 <user> 刚发布的这条朋友圈生成角色们的真实点赞（3-7人）与评论互动（3-5条，可包含互怼、吃醋、玩梗、互回）。',
         '【当前时间】' + dateStr + ' | 【合法角色名单】' + roster.join('、'),
         fullRoleCtx.text || '',
-        wbSum ? ('【世界书·小手机历史总结】\n' + wbSum) : '',
+        allPhoneMem.summariesText ? ('【全部角色的小手机聊天总结（含全部私聊与群聊历史总结）】\n' + allPhoneMem.summariesText) : '',
+        allPhoneMem.chatLogsText ? ('【全部角色的近期微信聊天记录（含全部私聊与群聊；防串台规则：私聊仅 ' + allPhoneMem.uName + ' 与该角色本人知情，其他角色不可提及他人私聊，该角色本人可自然承接聊天话题与情绪）】\n' + allPhoneMem.chatLogsText) : '',
         extDbCtx || '',
         storyCtx.text ? ('【正文最近' + storyCtx.aiCount + '轮剧情】\n' + storyCtx.text) : '',
         '【朋友圈动态】作者：' + (post.isUser ? '<user>' : post.author) + (post.location ? (' | 地点：' + post.location) : '') + '\n正文：' + post.text + (post.imageDesc ? ('\n配图：' + post.imageDesc) : ''),
