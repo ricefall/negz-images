@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.29.1";
+  var NZGS_PHONE_VER = "2.29.2";
   /*NZGS_NOTICE_BEGIN
+v2.29.2 更新：
+· 容妍立绘替换：SFW 更换为职场针织裙 `rong_yan_work.png`，NSFW（情趣内衣）更换为原日常图 `rong_yan_daily.png`（桌面/旧版手机/悬浮小手机三端同步）。
+· 旧档兼容升级：`[角色外挂]容妍·许风灵与许愿系统` 改为蓝灯常驻（默认关闭，开启即生效），在未见过容妍的旧档勾选开启后 1–2 轮内自然安排初次见面并唤醒完整人设。
 v2.29.1 更新：
 · 修复角色版本切换面板报错「ryIsOn is not defined」；补齐跨窗口 `nzgs-rongyan-toggle` 实时刷新联动。
 · 修复桌面状态栏（v3.1）与旧版手机状态栏（v1.0）勾选【容妍】无法同步世界书的 Bug（原误用异步 `.then` 调用同步接口 `getCharWorldbookNames`），并新增旧版手机状态栏顶栏容妍勾选开关。
@@ -348,7 +351,7 @@ NZGS_NOTICE_END*/
     '林知音': {"sfw":"lin_zhiyin_chest.webp","nsfw":"lin_zhiyin_lingerie.webp","climax":"lin_zhiyin_climax.webp","parts":{"胸":"lin_zhiyin_sfw.webp","口":"lin_zhiyin_mouth.webp","乳头":"lin_zhiyin_nipple.webp","小穴":"lin_zhiyin_pussy.webp","菊穴":"lin_zhiyin_anal.webp","尿道":"lin_zhiyin_urethra.webp"}},
     '殇殇': {"sfw":"shangshang_sfw.webp","nsfw":"shangshang_lingerie.webp","climax":"shangshang_climax.webp","parts":{"胸":"shangshang_chest.webp","口":"shangshang_mouth.webp","乳头":"shangshang_nipple.webp","小穴":"shangshang_pussy.webp","菊穴":"shangshang_anal.webp","尿道":"shangshang_urethra.webp"}},
     '笙笙': {"sfw":"shengsheng_sfw.webp","nsfw":"shengsheng_lingerie.webp","climax":"shengsheng_climax.webp","parts":{"胸":"shengsheng_chest.webp","口":"shengsheng_mouth.webp","乳头":"shengsheng_nipple.webp","小穴":"shengsheng_pussy.webp","菊穴":"shengsheng_anal.webp","尿道":"shengsheng_urethra.webp"}},
-    '容妍': {"sfw":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_daily.png","nsfw":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_nsfw.png","climax":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_orgasm.png","parts":{"胸":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_prepare.png","口":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_blowjob.png","乳头":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_tease.png","小穴":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_sex.png","菊穴":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_anal.png","尿道":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_holding_pee.png"}},
+    '容妍': {"sfw":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_work.png","nsfw":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_daily.png","climax":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_orgasm.png","parts":{"胸":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_prepare.png","口":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_blowjob.png","乳头":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_tease.png","小穴":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_sex.png","菊穴":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_anal.png","尿道":"https://testingcf.jsdelivr.net/gh/xuanyuy2019-ops/Image@main/zhangqi/rong_yan_holding_pee.png"}},
   };
 
   function resolveImgUrls(fileOrUrl) {
@@ -1123,7 +1126,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.29.1 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.29.2 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
