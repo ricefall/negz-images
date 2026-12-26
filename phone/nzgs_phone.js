@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.30.0";
+  var NZGS_PHONE_VER = "2.30.1";
   /*NZGS_NOTICE_BEGIN
+v2.30.1 更新：
+· 全面升级小手机聊天总结：改为与正文纪要同等详细程度的 6 栏结构化详录（时间与场景背景 / 逐件编号「起因→经过→结果」详细事件记录 / 关键原话摘录 / 约定与待办状态 / 关系称呼情绪转折 / 知识边界），输出上限由 900 提升至 2200 tokens（600~1500 字，宁详勿漏）。
+· 新总结严禁删除旧总结：采用双源（世界书现存 + `wbSummaries` 镜像）严格追加合并（`第1期 / 第2期 / ...` 分期留存），写入后立即调用 `saveWorldInfo(..., true)` 落盘防丢失！
 v2.30.0 更新：
 · 修复「许风灵许了愿小手机上没动静」：新增正文 + `<风灵许愿_记录>` RUBY + 凌晨平行事件自动扫描同步（自动识别免费愿望消耗、许愿点数、已生效愿望与零点播报并写回 MVU `stat_data.风灵许愿追踪`），卡片新增「🔄 扫描正文同步」按钮，启用容妍后自动注入 1 行轻量 `<JSONPatch>` 同步提醒（免改世界书！）。
 · 修复主动推送「永远不适合打扰」：重写后台导演提示词为“不在当前现场的角色异步静默发通知”，严禁因正在当面对话/冲突/亲密互动而拒绝推送；点击「立即试推一次」禁用 `none` 并在模型固执返回空时自动补发 1 次强制直出！
@@ -1129,7 +1132,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.30.0 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.30.1 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -2521,6 +2524,31 @@ NZGS_NOTICE_END*/
     }).join('\n\n');
   }
 
+  function splitSummaryBlocks(text) {
+    var raw = String(text || '').trim();
+    if (!raw) return [];
+    return raw.split(/\r?\n\s*---\s*\r?\n/).map(function (b) { return b.trim(); }).filter(Boolean);
+  }
+
+  function mergeSummaryBlocksAppendOnly(wbPrev, cachePrev, newBlock) {
+    var blocks = [];
+    var seen = {};
+    function pushBlock(b) {
+      var clean = String(b || '').trim();
+      if (!clean) return;
+      var norm = clean.replace(/\s+/g, ' ');
+      if (seen[norm]) return;
+      seen[norm] = true;
+      blocks.push(clean);
+    }
+    splitSummaryBlocks(wbPrev).forEach(pushBlock);
+    splitSummaryBlocks(cachePrev).forEach(pushBlock);
+    var phaseNo = blocks.length + 1;
+    var rendered = typeof newBlock === 'function' ? newBlock(phaseNo) : String(newBlock || '').trim();
+    pushBlock(rendered);
+    return { phaseNo: phaseNo, content: blocks.join('\n\n---\n\n'), totalBlocks: blocks.length };
+  }
+
   async function saveSummaryToWorldbook(rec, replaceAllText, explicitTitle, explicitKeys) {
     var getNames = findHostFn('getCharWorldbookNames');
     var getWb = findHostFn('getWorldbook');
@@ -2571,9 +2599,14 @@ NZGS_NOTICE_END*/
           return arr;
         }
       } else {
-        var block = '【' + (rec.isAuto ? '自动' : '手动') + '总结 · ' + meta.label + ' · ' + rec.phoneFloorRange + ' / ' + rec.mainFloorRange + ' · ' + rec.count + '条】\n' + rec.content;
-        var prev = found ? String(found.content || '').trim() : '';
-        nextContent = prev ? (prev + '\n\n---\n\n' + block) : block;
+        var wbPrev = found ? String(found.content || '').trim() : '';
+        var cacheObj = (chatState.wbSummaries && chatState.wbSummaries[targetTitle]) || null;
+        var cachePrev = cacheObj ? String((typeof cacheObj === 'object' ? cacheObj.content : cacheObj) || '').trim() : '';
+        var mergedSum = mergeSummaryBlocksAppendOnly(wbPrev, cachePrev, function (phaseNo) {
+          var tRange = rec.storyTimeRange ? (rec.storyTimeRange + ' · ') : '';
+          return '【第' + phaseNo + '期 · ' + (rec.isAuto ? '自动' : '手动') + '详细总结 · ' + meta.label + ' · ' + tRange + rec.phoneFloorRange + ' / ' + rec.mainFloorRange + ' · ' + rec.count + '条】\n' + rec.content;
+        });
+        nextContent = mergedSum.content;
       }
       var useKeys = targetKeys.length ? targetKeys : (found ? wbEntryKeys(found) : []);
       savedFinalContent = nextContent;
@@ -2598,6 +2631,7 @@ NZGS_NOTICE_END*/
     else if (savedFinalContent) chatState.wbSummaries[targetTitle] = { keys: savedFinalKeys.slice(), content: savedFinalContent };
     chatState.wbSummariesSynced = true;
 
+    await persistWbImmediate(bookName);
     await loadBoundWorldbook();
     return bookName;
   }
@@ -6392,24 +6426,48 @@ NZGS_NOTICE_END*/
         if (maxFloor > maxFloorGlobal) maxFloorGlobal = maxFloor;
         var meta = getThreadSummaryMeta(th.type, th.id);
         var scopeTitle = th.type === 'group' ? ('群聊「' + th.name + '」') : ('与「' + th.name + '」的私聊');
+        var uName = '我';
+        try { uName = (getUserPersonaProfile && getUserPersonaProfile().name) || '我'; } catch (_) {}
+        var firstTime = fmtShortTime(uns[0].ts, uns[0].storyTime);
+        var lastTime = fmtShortTime(uns[uns.length - 1].ts, uns[uns.length - 1].storyTime);
+        var storyTimeRange = firstTime === lastTime ? firstTime : (firstTime + '~' + lastTime);
         var logLines = uns.map(function (m) {
-          return '[' + fmtShortTime(m.ts, m.storyTime) + '] ' + (m.role === 'user' ? '玩家' : m.sender) + ': ' + m.text;
+          return '[' + fmtShortTime(m.ts, m.storyTime) + '] ' + (m.role === 'user' ? uName : m.sender) + ': ' + m.text;
         }).join('\n');
+        var prevCacheObj = (chatState.wbSummaries && chatState.wbSummaries[meta.title]) || null;
+        var prevSumText = prevCacheObj ? String((typeof prevCacheObj === 'object' ? prevCacheObj.content : prevCacheObj) || '').trim() : '';
+        if (!prevSumText && wbCache && Array.isArray(wbCache.summaryEntries)) {
+          for (var psi = 0; psi < wbCache.summaryEntries.length; psi++) {
+            if (wbCache.summaryEntries[psi] && wbCache.summaryEntries[psi].name === meta.title) {
+              prevSumText = String(wbCache.summaryEntries[psi].content || '').trim();
+              break;
+            }
+          }
+        }
+        var prevRefTail = prevSumText ? prevSumText.slice(-1600) : '';
 
         var prompt = [
-          '请将以下《逆转高三》手机微信中【' + scopeTitle + '】的聊天记录压缩成一份结构化中文总结，用于写入该人物/群聊专属的世界书绿灯记忆条目（' + meta.title + '）。',
-          '【要求】',
-          '1. 仅总结' + scopeTitle + '的内容，严禁混入其他无关角色。',
-          '2. 按「关系进展 / 关键约定与承诺 / 称呼与情绪变化 / 重要事件与道具 / 知识边界」分点概括，剔除无意义水话。',
-          '3. 控制在 250~500 字以内，只输出总结正文。',
+          '请将以下《逆转高三》手机微信中【' + scopeTitle + '】的聊天记录整理成一份**与正文总结（纪要表）同等详细程度**的结构化中文详细总结，用于**追加**写入该人物/群聊专属的世界书绿灯记忆条目（' + meta.title + '）。',
+          '【铁律】',
+          '1. 严禁删改、覆盖或重复复写旧总结！系统会自动完整保留全部历史总结，并在末尾追加你本次输出的新一期总结。',
+          '2. 仅总结' + scopeTitle + '的内容，严禁混入无关角色。',
+          '3. 按以下 6 栏结构详写（建议 600~1500 字，宁详勿漏，严禁为压缩字数而丢掉具体事件细节、数字、物品、时间或关键原话）：',
+          '   - 【时间与场景背景】本期剧情时间跨度（' + storyTimeRange + '）、关联正文楼层（F' + minFloor + '-F' + maxFloor + '）及双方当下所处状态。',
+          '   - 【详细事件记录】按时间顺序逐件编号详写（格式：`1. [时间] 事件名：起因 → 具体经过 → 结果`），每件重要互动/爆料/争执/撒娇/调情/求助/计划都要写清时间、地点、涉及人物、物品/照片/转账/数字与具体动作细节，严禁笼统一句话概括！',
+          '   - 【关键原话与重要对话摘录】精选 3~8 句有情感分量、性格反差、伏笔或重要信息的原话/表态，标注说话人。',
+          '   - 【约定、承诺与未完待办】逐条写明约定时间、地点、具体内容与当前状态（待兑现 / 已完成 / 改期）。',
+          '   - 【关系进展、称呼与情绪转折】记录好感/亲密/吃醋/心结变化、新起的小名或称呼变动。',
+          '   - 【知识边界（防串台铁律）】明确以上内容仅限 ' + uName + ' 与' + (th.type === 'group' ? '本群成员' : th.name) + ' 知情，严禁无关角色知晓或提及。',
+          '4. 只输出本期新增详细总结正文，不要输出任何前言、代码块或重复旧总结。',
+          prevRefTail ? ('\n【已有历史总结末尾（仅供衔接参考，严禁删改或重复复写）】\n' + prevRefTail) : '',
           '',
-          '【待总结记录（共 ' + uns.length + ' 条）】',
+          '【本期新增待总结记录（共 ' + uns.length + ' 条 · ' + storyTimeRange + '）】',
           logLines
-        ].join('\n');
+        ].filter(Boolean).join('\n');
 
         var res = await SubApiClient.generate(prompt, {
-          systemPreset: '你是精准的聊天记录纪要助手，只输出客观结构化中文总结正文，不写任何前言或标签。',
-          useJailbreak: false, maxTokens: 900, temperature: 0.4
+          systemPreset: '你是严谨细致的剧情与聊天纪要助手，需按正文纪要同等细节标准记录时间、事件起因经过结果、关键原话、约定与关系变化；只输出本期新增的结构化中文详细总结正文，不写前言或多余标签。',
+          useJailbreak: false, maxTokens: 2200, temperature: 0.35
         });
         var content = String(res.text || '').trim();
         if (!content) throw new Error(meta.label + ' 总结结果为空');
@@ -6421,6 +6479,7 @@ NZGS_NOTICE_END*/
           threadId: th.id,
           threadName: th.name,
           count: uns.length,
+          storyTimeRange: storyTimeRange,
           phoneFloorRange: 'S' + minSeq + '-S' + maxSeq,
           mainFloorRange: 'F' + minFloor + '-F' + maxFloor,
           isAuto: !!isAuto,
