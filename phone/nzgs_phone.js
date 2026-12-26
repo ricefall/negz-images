@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.29.2";
+  var NZGS_PHONE_VER = "2.30.0";
   /*NZGS_NOTICE_BEGIN
+v2.30.0 更新：
+· 修复「许风灵许了愿小手机上没动静」：新增正文 + `<风灵许愿_记录>` RUBY + 凌晨平行事件自动扫描同步（自动识别免费愿望消耗、许愿点数、已生效愿望与零点播报并写回 MVU `stat_data.风灵许愿追踪`），卡片新增「🔄 扫描正文同步」按钮，启用容妍后自动注入 1 行轻量 `<JSONPatch>` 同步提醒（免改世界书！）。
+· 修复主动推送「永远不适合打扰」：重写后台导演提示词为“不在当前现场的角色异步静默发通知”，严禁因正在当面对话/冲突/亲密互动而拒绝推送；点击「立即试推一次」禁用 `none` 并在模型固执返回空时自动补发 1 次强制直出！
 v2.29.2 更新：
 · 容妍立绘替换：SFW 更换为职场针织裙 `rong_yan_work.png`，NSFW（情趣内衣）更换为原日常图 `rong_yan_daily.png`（桌面/旧版手机/悬浮小手机三端同步）。
 · 旧档兼容升级：`[角色外挂]容妍·许风灵与许愿系统` 改为蓝灯常驻（默认关闭，开启即生效），在未见过容妍的旧档勾选开启后 1–2 轮内自然安排初次见面并唤醒完整人设。
@@ -1126,7 +1129,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.29.2 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.30.0 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -1142,6 +1145,9 @@ NZGS_NOTICE_END*/
   var GLOBAL_SETTINGS_KEY = 'nzgs_phone_settings_v2';
   var LOCAL_DB_PREFIX = 'nzgs_phone_chat_v2:';
   var INJECT_ID = 'nzgs-phone-comms-memory';
+  var RONGYAN_HINT_INJECT_ID = 'nzgs_rongyan_mvu_hint';
+  var lastFlSyncedSig = '';
+  var flSyncStatusText = '';
   var WORLDBOOK_SUMMARY_TITLE = '[小手机聊天总结]';
   var WORLDBOOK_SUMMARY_PREFIX = '[小手机聊天总结·';
   var WORLDBOOK_RECENT_PREFIX = '[小手机近期·';
@@ -4997,11 +5003,26 @@ NZGS_NOTICE_END*/
     var uninject = findHostFn('uninjectPrompts');
     if (uninject) {
       try { uninject([INJECT_ID]); } catch (_) {}
+      try { uninject([RONGYAN_HINT_INJECT_ID]); } catch (_) {}
     }
     if (!skipWbSync) {
       try { syncRecentChatsToWorldbook().catch(function () {}); } catch (_) {}
     }
     if (!phoneSettings.injectToStory || !inject) return;
+
+    // 仅在玩家启用容妍时注入 1 行轻量 MVU 提醒（绝不改动世界书或变量结构）
+    if (typeof isRongYanActive === 'function' && isRongYanActive()) {
+      try {
+        inject([{
+          id: RONGYAN_HINT_INJECT_ID,
+          position: 'in_chat',
+          depth: 1,
+          role: 'system',
+          content: '[风灵变量同步提醒] 若本轮正文出现容妍向许风灵许愿、消耗免费愿望或跨过凌晨零点点数结算，请务必在 <JSONPatch> 中同步更新 /风灵许愿追踪（是否已穿越登场、剩余免费愿望、当前许愿点数、今日零点播报简述、已生效愿望）。',
+          should_scan: false
+        }], { once: false });
+      } catch (_) {}
+    }
 
     var activeMemos = (chatState.memos || []).filter(function (mm) { return mm && !mm.done; });
     var hotTail = getUnsummarizedMessages().slice(-8);
@@ -5186,6 +5207,8 @@ NZGS_NOTICE_END*/
     if (!skipWbSync) {
       try { hostWin.dispatchEvent(new hostWin.CustomEvent('nzgs-rongyan-toggle', { detail: { enabled: on } })); } catch (_) {}
     }
+    try { syncCommsToStoryPrompt(true); } catch (_) {}
+    if (on) { try { syncFenglingFromStory(false, true).catch(function () {}); } catch (_) {} }
     try { updateFabStatus(); } catch (_) {}
     if (isPhoneOpen && !isTypingInput) renderModal();
     return on;
@@ -5795,10 +5818,12 @@ NZGS_NOTICE_END*/
         }
       });
       var prompt = [
-        forceNow ? '请立即挑选 1 位最贴合当前剧情的角色，主动向 <user> 发一条微信（dm/group）或发一条朋友圈（moment），不要返回 none。' : '请作为《逆转高三》小手机后台导演，判断当前主剧情之后是否适合有 1 位角色主动给 <user> 发微信（dm/group）或发一条朋友圈（moment）。如果此刻正在紧张冲突、当面对话或亲密场景中不适合看手机，请返回 action:"none"。',
-        '【允许的动作】' + allowedActs.join(' / ') + (forceNow ? '' : ' / none'),
+        forceNow
+          ? '玩家已点击【立即试推一次】，禁止返回 none！请立即从【不在当前现场】的候选角色里挑选 1 位最适合的角色，主动向 <user> 发一条微信（dm/group）或发一条朋友圈（moment）。'
+          : '请作为《逆转高三》小手机后台导演，为 <user> 生成 1 条来自【不在当前现场的其他角色】的后台异步手机通知（dm/group 微信或 moment 朋友圈）。【关键规则】小手机通知只是静默到达手机的新消息或动态，绝对不会打断 <user> 当前正在进行的当面对话、上课、冲突或亲密互动！严禁仅因 <user> 正在与他人面对面相处或气氛升温而返回 action:"none"！请识别正文最新 1–2 轮里正与 <user> 面对面的角色并避开TA，改从不在现场的候选角色里选 1 位主动发消息或朋友圈；正常轮次应积极触发。',
+        '【允许的动作】' + allowedActs.join(' / ') + (forceNow ? '（禁止返回 none）' : ' / none（仅当所有候选角色都在现场且完全无法发动态时才极罕见使用）'),
         '【当前时间】' + dateStr + ' | 【本轮MVU事件信号】' + evLines,
-        '【已加载完整人设的本轮主动发消息候选人（who 请优先从中选择，确保完整人设生效）】' + candidates.join('、'),
+        '【已加载完整人设的本轮主动发消息候选人（who 请优先从中选择，尽量选不在当前现场的角色）】' + candidates.join('、'),
         '【合法角色名单】' + roster.join('、'),
         '【可选群聊ID】' + groupListDesc,
         fullRoleCtx.text || '',
@@ -5808,15 +5833,50 @@ NZGS_NOTICE_END*/
         storyCtx.text ? ('【正文最近' + storyCtx.aiCount + '轮剧情】\n' + storyCtx.text) : '',
         buildStickerGuidePrompt(),
         '【要求】严格只返回英文半角双引号纯 JSON（严禁弯引号与代码块；主动微信气泡或朋友圈正文/评论可适度发1个 [表情:标签名]）：',
-        '{"action":"none|dm|group|moment","who":"角色名","groupId":"","reason":"简短理由","bubbles":["短微信1","短微信2"],"memo":"若有新约定写一句否则留空","moment":{"text":"","imageDesc":"","location":"","likes":[],"comments":[]}}'
+        forceNow
+          ? '{"action":"dm|group|moment","who":"不在现场的角色名","groupId":"","reason":"简短理由","bubbles":["短微信1","短微信2"],"memo":"若有新约定写一句否则留空","moment":{"text":"","imageDesc":"","location":"","likes":[],"comments":[]}}'
+          : '{"action":"dm|group|moment|none","who":"不在现场的角色名","groupId":"","reason":"简短理由","bubbles":["短微信1","短微信2"],"memo":"若有新约定写一句否则留空","moment":{"text":"","imageDesc":"","location":"","likes":[],"comments":[]}}'
       ].filter(Boolean).join('\n\n');
 
       var res = await SubApiClient.generate(prompt, {
-        systemPreset: buildExtendedSystemPreset('【当前任务模式：小手机主动推送导演】你是《逆转高三》小手机主动事件导演。必须严格依据上述候选角色的完整世界书人设、数据库剧情纪要与正文最新剧情判断是否主动发微信或发朋友圈，确保主动回复完全触发角色完整人设与口吻。只输出纯 JSON（英文半角双引号），严禁旁白、禁词或代码块。'),
+        systemPreset: buildExtendedSystemPreset('【当前任务模式：小手机主动推送导演】你是《逆转高三》小手机后台异步通知导演。请记住：后台微信/朋友圈通知不会打断主线现场互动，严禁因“当面对话/气氛升温/不适合打扰”而拒绝推送，优先挑选不在当前现场的候选角色发送消息或动态。必须严格依据上述候选角色的完整世界书人设与剧情口吻。只输出纯 JSON（英文半角双引号），严禁旁白、禁词或代码块。'),
         maxTokens: 900,
         temperature: 0.9
       });
       var act = parseProactiveAction(res.text, roster);
+
+      // 强制试推一次（forceNow）：若模型仍固执返回 none 或载荷为空，立刻补发一次无 none 选项的兜底直出请求
+      var hasValidPayload = function (a) {
+        if (!a || a.action === 'none') return false;
+        if (a.action === 'moment') return !!(a.moment && a.moment.text);
+        return Array.isArray(a.bubbles) && a.bubbles.length > 0;
+      };
+      if (forceNow && !hasValidPayload(act)) {
+        var recentTail = (storyCtx && storyCtx.text) ? String(storyCtx.text).slice(-500) : '';
+        var offscreenCands = candidates.filter(function (nm) { return recentTail.indexOf(nm) === -1; });
+        var fallbackWho = offscreenCands[0] || candidates[0] || roster[0];
+        var fallbackAct = (allowedActs.indexOf('dm') !== -1) ? 'dm' : allowedActs[0];
+        var retryPrompt = [
+          '玩家手动点击了【立即试推一次】，必须立即生成 1 条来自「' + fallbackWho + '」的后台' + (fallbackAct === 'moment' ? '朋友圈动态' : '微信私聊消息') + '！绝不允许返回 none 或留空。',
+          '【当前时间】' + dateStr + ' | 【候选角色】' + fallbackWho,
+          fullRoleCtx.text ? fullRoleCtx.text.slice(0, 6000) : '',
+          storyCtx.text ? ('【正文近况参考（只作背景，不打断现场）】\n' + storyCtx.text.slice(-1200)) : '',
+          fallbackAct === 'moment'
+            ? '严格只返回纯 JSON：{"action":"moment","who":"' + fallbackWho + '","reason":"手动试推","bubbles":[],"memo":"","moment":{"text":"一条贴合角色日常口吻的朋友圈","imageDesc":"配图简述","location":"","likes":[],"comments":[]}}'
+            : '严格只返回纯 JSON：{"action":"dm","who":"' + fallbackWho + '","groupId":"","reason":"手动试推","bubbles":["符合角色性格的一句自然微信","可选第二句短微信"],"memo":"","moment":null}'
+        ].filter(Boolean).join('\n\n');
+        var retryRes = await SubApiClient.generate(retryPrompt, {
+          systemPreset: buildExtendedSystemPreset('【强制直出模式】只能输出包含实际内容的 dm 或 moment 纯 JSON，禁止输出 none。'),
+          maxTokens: 600,
+          temperature: 0.9
+        });
+        act = parseProactiveAction(retryRes.text, roster);
+        if (!act.who) act.who = fallbackWho;
+        if (act.action === 'none' && hasValidPayload(Object.assign({}, act, { action: fallbackAct }))) {
+          act.action = fallbackAct;
+        }
+      }
+
       if (!chatState.proactive) chatState.proactive = { lastSeenFloor: -1, lastTriggeredFloor: -1, turnsSincePush: 0, lastMvuSnap: null };
       chatState.proactive.turnsSincePush = 0;
       chatState.proactive.lastTriggeredFloor = getMainFloor();
@@ -5923,6 +5983,7 @@ NZGS_NOTICE_END*/
     pr.lastSeenFloor = fl;
     pr.lastMvuSnap = curSnap;
     pr.turnsSincePush = Number(pr.turnsSincePush || 0) + (forceNow ? 0 : 1);
+    try { if (typeof isRongYanActive === 'function' && isRongYanActive()) syncFenglingFromStory(false, true).catch(function () {}); } catch (_) {}
 
     if (!phoneSettings.proactiveEnabled && !forceNow) {
       return { triggered: false, reason: 'disabled' };
@@ -7332,14 +7393,231 @@ NZGS_NOTICE_END*/
     });
   }
 
+  function parseCnNum0to3(ch) {
+    var s = String(ch || '').trim();
+    if (s === '零' || s === '〇' || s === '0') return 0;
+    if (s === '一' || s === '1') return 1;
+    if (s === '二' || s === '两' || s === '俩' || s === '2') return 2;
+    if (s === '三' || s === '3') return 3;
+    return -1;
+  }
+
+  function extractMsgAllText(m) {
+    if (!m) return '';
+    var parts = [String(m.mes || '')];
+    if (m.extra && typeof m.extra === 'object') {
+      try {
+        Object.keys(m.extra).forEach(function (k) {
+          var v = m.extra[k];
+          if (typeof v === 'string' && v.indexOf('风灵许愿_记录') !== -1) parts.push(v);
+        });
+      } catch (_) {}
+    }
+    return parts.join('\n');
+  }
+
+  function deriveFenglingFromChat() {
+    var out = { appeared: false, hasFreeLeft: false, freeLeft: 3, hasPts: false, pts: 0, midnightNote: '', wishes: [], hitFloors: 0 };
+    var ctx = getSTContext();
+    var chat = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : [];
+    if (!chat.length) return out;
+    var lastRubyBlock = '';
+    var seenWish = {};
+    function pushWish(w) {
+      var clean = String(w || '').replace(/\s+/g, ' ').trim();
+      if (!clean || clean === '无') return;
+      var key = clean.slice(0, 26);
+      if (seenWish[key]) return;
+      seenWish[key] = true;
+      out.wishes.push(clean.slice(0, 90));
+    }
+
+    for (var i = 0; i < chat.length; i++) {
+      var m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      var txt = extractMsgAllText(m);
+      if (!txt) continue;
+      var msgLowerHit = /容妍|容老师|许风灵|风灵许愿|免费愿望/.test(txt);
+      if (msgLowerHit) out.hitFloors++;
+      if (/容妍|容老师|许风灵/.test(txt)) out.appeared = true;
+
+      // Layer A: collect latest <风灵许愿_记录> RUBY block
+      var rubyRe = /<风灵许愿_记录>([\s\S]*?)<\/风灵许愿_记录>/g;
+      var rm;
+      while ((rm = rubyRe.exec(txt)) !== null) {
+        if (rm[1] && rm[1].trim()) lastRubyBlock = rm[1];
+      }
+
+      // Layer B: parse Chinese prose & <parallel_event>
+      var prevFree = out.hasFreeLeft ? out.freeLeft : 3;
+      var msgFoundFree = false;
+      var freePatterns = [
+        { re: /免费(?:愿望|额度)[^。！？\n]{0,12}(?:还)?剩(?:余|下)?\s*([零〇一二两俩三0-3])\s*(?:次|个)?/g, mode: 'left' },
+        { re: /(?:还)?剩(?:余|下)?\s*([零〇一二两俩三0-3])\s*(?:次|个)\s*免费(?:愿望|额度)/g, mode: 'left' },
+        { re: /免费(?:愿望|额度)\s*([0-3])\s*[/／]\s*3/g, mode: 'left' },
+        { re: /消耗(?:了)?第\s*([一二三1-3])\s*(?:个|次)\s*免费(?:愿望|额度)/g, mode: 'used' }
+      ];
+      for (var pi = 0; pi < freePatterns.length; pi++) {
+        var fp = freePatterns[pi];
+        var fm;
+        while ((fm = fp.re.exec(txt)) !== null) {
+          var n = parseCnNum0to3(fm[1]);
+          if (n >= 0 && n <= 3) {
+            out.freeLeft = fp.mode === 'used' ? clamp(3 - n, 0, 3) : n;
+            out.hasFreeLeft = true;
+            msgFoundFree = true;
+          }
+        }
+      }
+      if (/(?:三个免费愿望(?:已|全)用完|免费愿望(?:已)?(?:全部)?用完|免费愿望(?:已)?清零)/.test(txt)) {
+        out.freeLeft = 0; out.hasFreeLeft = true; msgFoundFree = true;
+      }
+
+      var ptsRe = /(?:当前(?:累计)?(?:许愿)?点数|累计余额|账上(?:余额|一共|共有|还有)|许愿(?:点数|值)余额)[：:\s为]*([0-9]+)\s*点?/g;
+      var pm;
+      while ((pm = ptsRe.exec(txt)) !== null) {
+        var pv = parseInt(pm[1], 10);
+        if (isFinite(pv) && pv >= 0) { out.pts = pv; out.hasPts = true; }
+      }
+
+      var mnRe = /容妍租住屋（凌晨零点）\|([^\n<]+)/g;
+      var mnm;
+      while ((mnm = mnRe.exec(txt)) !== null) {
+        var noteStr = String(mnm[1] || '').trim();
+        if (noteStr) out.midnightNote = noteStr.slice(0, 120);
+      }
+
+      var beforeWishes = out.wishes.length;
+      var wRe = /风灵-W(\d+)[：:\s]+([^\n<]{3,70})/g;
+      var wm;
+      while ((wm = wRe.exec(txt)) !== null) {
+        pushWish('风灵-W' + wm[1] + '：' + wm[2]);
+      }
+
+      // If this floor consumed a free wish without emitting an explicit 风灵-W code, synthesize a summary tag
+      if (msgFoundFree && out.freeLeft < prevFree && out.wishes.length === beforeWishes) {
+        var wishIdx = clamp(3 - out.freeLeft, 1, 9);
+        var snm = txt.match(/(?:许(?:了)?个?愿|愿望是|想要|就许|替我|让我)[：:\s「『"“]?([^。！？\n」』"”]{4,48})/);
+        var wDesc = snm ? snm[1].trim() : ('第' + (i + 1) + '楼剧情已成交');
+        pushWish('风灵-W0' + wishIdx + '：' + wDesc);
+      }
+    }
+
+    // Apply latest RUBY <风灵许愿_记录> block if present (highest structural accuracy)
+    if (lastRubyBlock) {
+      var activeSec = lastRubyBlock.match(/已生效的愿望[：:]\s*([\s\S]*?)(?:\n\s*已失效的愿望[：:]|\n\s*[-a-zA-Z_\u4e00-\u9fa5]+[：:]|$)/);
+      if (activeSec && activeSec[1] && activeSec[1].trim() !== '无') {
+        var freeUsedCount = 0;
+        var itemRe = /-\s*编号[：:]\s*(风灵-W\d+)[\s\S]*?愿望内容[：:]\s*([^\n]+)([\s\S]*?)(?=\n\s*-\s*编号[：:]|$)/g;
+        var im;
+        while ((im = itemRe.exec(activeSec[1])) !== null) {
+          var tail = String(im[3] || '');
+          if (tail.indexOf('免费') !== -1) freeUsedCount++;
+          pushWish(im[1] + '：' + im[2].trim());
+        }
+        if (freeUsedCount > 0) {
+          var rubyFreeLeft = clamp(3 - freeUsedCount, 0, 3);
+          if (!out.hasFreeLeft || rubyFreeLeft < out.freeLeft) {
+            out.freeLeft = rubyFreeLeft; out.hasFreeLeft = true;
+          }
+        }
+      }
+      var rPts = lastRubyBlock.match(/(?:当前(?:累计)?(?:许愿)?点数|累计余额)[：:\s]*([0-9]+)/);
+      if (rPts) { out.pts = parseInt(rPts[1], 10); out.hasPts = true; }
+    }
+    return out;
+  }
+
+  function getEffectiveFenglingState() {
+    var fl = (stateData && stateData['风灵许愿追踪']) || {};
+    var mvuAppeared = !!fl['是否已穿越登场'];
+    var mvuFreeLeft = clamp(fl['剩余免费愿望'] != null ? Number(fl['剩余免费愿望']) : 3, 0, 3);
+    var mvuPts = Number(fl['当前许愿点数'] || 0);
+    var mvuNote = String(fl['今日零点播报简述'] || '未触发');
+    var mvuWishes = Array.isArray(fl['已生效愿望']) ? fl['已生效愿望'].slice() : [];
+
+    var d = deriveFenglingFromChat();
+    var appeared = mvuAppeared || d.appeared;
+    var freeLeft = (d.hasFreeLeft && d.freeLeft < mvuFreeLeft) ? d.freeLeft : mvuFreeLeft;
+    var pts = (d.hasPts && (mvuPts === 0 || d.pts !== mvuPts)) ? d.pts : mvuPts;
+    var isDefaultNote = (!mvuNote || mvuNote === '未触发' || mvuNote.indexOf('尚未跨过凌晨零点') !== -1);
+    var note = (d.midnightNote && isDefaultNote) ? d.midnightNote : mvuNote;
+
+    var merged = [], seen = {};
+    function addW(w) {
+      var s = String(w || '').trim();
+      if (!s) return;
+      var k = s.slice(0, 22);
+      if (seen[k]) return;
+      seen[k] = true;
+      merged.push(s);
+    }
+    mvuWishes.forEach(addW);
+    d.wishes.forEach(addW);
+
+    var changedFromMvu = (
+      appeared !== mvuAppeared ||
+      freeLeft !== mvuFreeLeft ||
+      pts !== mvuPts ||
+      note !== mvuNote ||
+      merged.length !== mvuWishes.length
+    );
+    return {
+      appeared: appeared,
+      freeLeft: freeLeft,
+      pts: pts,
+      note: note,
+      wishes: merged,
+      syncedFromStory: changedFromMvu,
+      hitFloors: d.hitFloors
+    };
+  }
+
+  async function syncFenglingFromStory(force, silent) {
+    var eff = getEffectiveFenglingState();
+    var nextObj = {
+      '是否已穿越登场': eff.appeared,
+      '剩余免费愿望': eff.freeLeft,
+      '当前许愿点数': eff.pts,
+      '今日零点播报简述': eff.note,
+      '已生效愿望': eff.wishes.slice()
+    };
+    var sig = JSON.stringify(nextObj);
+    if (!force && (!eff.syncedFromStory || sig === lastFlSyncedSig)) {
+      return { updated: false, state: eff };
+    }
+    if (stateData && typeof stateData === 'object') {
+      stateData['风灵许愿追踪'] = Object.assign({}, stateData['风灵许愿追踪'] || {}, nextObj);
+    }
+    var updVars = findHostFn('updateVariablesWith');
+    if (updVars) {
+      try {
+        await updVars(function (vars) {
+          var next = (vars && typeof vars === 'object') ? Object.assign({}, vars) : {};
+          var sd = (next.stat_data && typeof next.stat_data === 'object') ? Object.assign({}, next.stat_data) : {};
+          sd['风灵许愿追踪'] = Object.assign({}, sd['风灵许愿追踪'] || {}, nextObj);
+          next.stat_data = sd;
+          return next;
+        }, { type: 'chat' });
+      } catch (_) {}
+    }
+    lastFlSyncedSig = sig;
+    flSyncStatusText = eff.syncedFromStory
+      ? ('已自动从正文同步（免费 ' + eff.freeLeft + '/3 · 点数 ' + eff.pts + ' · 愿望 ' + eff.wishes.length + ' 条）')
+      : ('扫描完毕，当前与 MVU 一致（免费 ' + eff.freeLeft + '/3 · 点数 ' + eff.pts + '）');
+    if (!silent) {
+      try { showPhoneToast('🎐 风灵状态同步', flSyncStatusText, null); } catch (_) {}
+    }
+    if (isPhoneOpen && activeApp === 'more' && moreTab === 'yue' && !isTypingInput) renderModal();
+    return { updated: eff.syncedFromStory || !!force, state: eff };
+  }
+
   function buildFenglingPhoneCardHtml() {
-    var fl = stateData['风灵许愿追踪'] || {};
+    var eff = getEffectiveFenglingState();
     var ryOn = isRongYanActive();
-    var on = ryOn && !!fl['是否已穿越登场'];
-    var freeLeft = clamp(fl['剩余免费愿望'] != null ? fl['剩余免费愿望'] : 3, 0, 3);
-    var pts = Number(fl['当前许愿点数'] || 0);
-    var note = String(fl['今日零点播报简述'] || '未触发');
-    var wishes = Array.isArray(fl['已生效愿望']) ? fl['已生效愿望'] : [];
+    var on = ryOn && !!eff.appeared;
+    var uName = '你';
+    try { uName = (getUserPersonaProfile && getUserPersonaProfile().name) || '你'; } catch (_) {}
     var ryImgs = CHARACTER_IMAGES['容妍'] || {};
     return (
       '<div class="nzp-card" style="margin-top:8px;border-color:rgba(244,114,182,0.42);background:linear-gradient(155deg,rgba(88,28,66,0.34),rgba(19,14,32,0.72));' + (ryOn ? '' : 'opacity:0.78;') + '">' +
@@ -7347,16 +7625,21 @@ NZGS_NOTICE_END*/
           '<div class="nzp-mini-av" style="width:42px;height:42px;flex-shrink:0;' + (ryOn ? '' : 'filter:grayscale(100%);') + '">' + renderImgTag(ryImgs.sfw, '容妍', '') + '</div>' +
           '<div style="min-width:0;flex:1;">' +
             '<div style="font-size:13px;font-weight:900;color:#fbcfe8;">🎐 容妍 · 许风灵外挂</div>' +
-            '<div style="font-size:10px;color:#f5d0fe;">' + (!ryOn ? '未激活（勾选下方开关即可在高中/大学启用）' : (on ? ('已激活 · 绑定 {{user}}（零点播报）') : '已启用，等待剧情或开局13触发')) + '</div>' +
+            '<div style="font-size:10px;color:#f5d0fe;">' + (!ryOn ? '未激活（勾选下方开关即可在高中/大学启用）' : (on ? ('已激活 · 绑定 ' + esc(uName) + '（零点播报）') : '已启用，等待剧情或开局13触发')) + '</div>' +
           '</div>' +
         '</div>' +
         '<label class="nzdb-switch" style="margin-bottom:6px;"><input type="checkbox" data-toggle-rongyan="1"' + (ryOn ? ' checked' : '') + '> 启用容妍平行穿越支线（高中/大学通用）</label>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap;font-size:10.5px;margin-bottom:5px;">' +
-          '<span class="nzupd-ver-pill" style="border-color:rgba(244,114,182,0.5);color:#fbcfe8;background:rgba(244,114,182,0.16);">免费愿望 ' + freeLeft + '/3</span>' +
-          '<span class="nzupd-ver-pill" style="border-color:rgba(251,191,36,0.5);color:#fde68a;background:rgba(251,191,36,0.14);">当前点数 ' + pts + '</span>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;font-size:10.5px;margin-bottom:5px;align-items:center;">' +
+          '<span class="nzupd-ver-pill" style="border-color:rgba(244,114,182,0.5);color:#fbcfe8;background:rgba(244,114,182,0.16);">免费愿望 ' + eff.freeLeft + '/3</span>' +
+          '<span class="nzupd-ver-pill" style="border-color:rgba(251,191,36,0.5);color:#fde68a;background:rgba(251,191,36,0.14);">当前点数 ' + eff.pts + '</span>' +
+          (eff.syncedFromStory ? '<span class="nzupd-ver-pill" style="border-color:rgba(52,211,153,0.5);color:#a7f3d0;background:rgba(16,185,129,0.16);">⚡ 正文/RUBY自动同步</span>' : '') +
         '</div>' +
-        '<div style="font-size:10.5px;color:rgba(246,239,245,0.82);line-height:1.45;"><b>凌晨零点播报：</b>' + esc(note) + '</div>' +
-        '<div style="font-size:10.5px;color:#f5d0fe;margin-top:4px;"><b>已生效愿望：</b>' + (wishes.length ? esc(wishes.join('；')) : '无（绿母癖蓄势中）') + '</div>' +
+        '<div style="font-size:10.5px;color:rgba(246,239,245,0.82);line-height:1.45;"><b>凌晨零点播报：</b>' + esc(eff.note) + '</div>' +
+        '<div style="font-size:10.5px;color:#f5d0fe;margin-top:4px;"><b>已生效愿望：</b>' + (eff.wishes.length ? esc(eff.wishes.join('；')) : '无（绿母癖蓄势中）') + '</div>' +
+        '<div style="display:flex;align-items:center;gap:6px;margin-top:7px;flex-wrap:wrap;">' +
+          '<button type="button" class="nzwx-mini-btn" data-fl-resync="1">🔄 扫描正文同步</button>' +
+          (flSyncStatusText ? ('<span style="font-size:9.5px;color:#cbd5e1;">' + esc(flSyncStatusText) + '</span>') : '') +
+        '</div>' +
       '</div>'
     );
   }
@@ -7784,9 +8067,12 @@ NZGS_NOTICE_END*/
     var mpVol = root.querySelector('[data-mp-vol="1"]');
     if (mpVol) mpVol.addEventListener('input', function () { musicEngine.setVolume(Number(mpVol.value) / 100); });
 
-    // 可选容妍支线勾选开关
+    // 可选容妍支线勾选开关 & 风灵正文/RUBY扫描同步
     root.querySelectorAll('[data-toggle-rongyan]').forEach(function (chk) {
       chk.addEventListener('change', function () { setRongYanEnabled(!!chk.checked, false); });
+    });
+    root.querySelectorAll('[data-fl-resync]').forEach(function (btn) {
+      btn.addEventListener('click', function () { syncFenglingFromStory(true, false); });
     });
 
     // 实时更新事件
@@ -8926,6 +9212,8 @@ NZGS_NOTICE_END*/
     updater: liveUpdater,
     isRongYanActive: isRongYanActive,
     setRongYanEnabled: setRongYanEnabled,
+    syncFenglingFromStory: syncFenglingFromStory,
+    getEffectiveFengling: getEffectiveFenglingState,
     open: openPhone,
     close: closePhone,
     hideAll: hideAll,
