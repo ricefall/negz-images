@@ -6,8 +6,10 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.33.2";
+  var NZGS_PHONE_VER = "2.33.3";
   /*NZGS_NOTICE_BEGIN
+v2.33.3 更新：
+· 适配 **`逆转高三世界书_v21`**：新增蓝灯 **`[敏感度系统]全身六大部位四阶段开发与实时演绎协议`**（覆盖 `胸 / 口 / 乳头 / 小穴 / 菊穴 / 尿道` × `一阶0~24 / 二阶25~49 / 三阶50~74 / 四阶75~100`，含生理周期放大与日常 SFW 暗流渗透）；三端状态栏同步升级四阶段标签显示！
 v2.33.2 更新：
 · 适配 **`逆转高三世界书_v20`**：厄什栗新增**白毛淬火战斗形态**（银白长发、黑铁荆棘光环、古铜金细高跟暴力踩踏恶徒 / NSFW 强势踩踏情趣反差）与**平行主线悲惨噩梦→醒来哼唧哼唧向 {{user}} 撒娇**设定；新增 `灰姑娘 / 白毛` 触发别名与 `v19 → v20` 自动迁移提示。
 v2.33.1 更新：
@@ -848,11 +850,11 @@ NZGS_NOTICE_END*/
   }
 
   function tierLabelSens(v) {
-    if (v >= 75) return '极敏一触即溃';
-    if (v >= 50) return '熟稔敏感';
-    if (v >= 25) return '渐生反应';
-    if (v >= 5) return '青涩微敏';
-    return '未开发';
+    if (v >= 75) return '四阶·极敏溃散';
+    if (v >= 50) return '三阶·熟稔敏感';
+    if (v >= 25) return '二阶·渐生反应';
+    if (v >= 5) return '一阶·青涩微敏';
+    return '一阶·未开发';
   }
 
   function esc(str) {
@@ -1151,7 +1153,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.33.2 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.33.3 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -5479,10 +5481,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveRongYanBookName();
     if (!bkName) {
-      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v20', null); } catch (_) {}
+      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v21', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v20」', '逆转高三 · 容妍支线');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v21」', '逆转高三 · 容妍支线');
       } catch (_) {}
       return false;
     }
@@ -5619,10 +5621,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveOptCharBookName('[人物]厄什栗');
     if (!bkName) {
-      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v20', null); } catch (_) {}
+      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v21', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v20」', '逆转高三 · 厄什栗联动');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v21」', '逆转高三 · 厄什栗联动');
       } catch (_) {}
       return false;
     }
@@ -7545,7 +7547,7 @@ NZGS_NOTICE_END*/
               '</div>') +
         '</div>'
       );
-    }).join('') : '<div class="nzwx-empty" style="padding:18px 8px;">世界书中尚未创建按人物区分的 <b>' + esc(WORLDBOOK_SUMMARY_PREFIX) + '角色名]</b> 绿灯条目。<br>每个角色/群聊各自独立满 ' + interval + ' 层后（或点击会话内 ⚡），将自动生成该人物专属绿灯防递归总结，并收束至最近 10 层。<br>如果你刚升级过世界书（如 v19→v20），可点上方 <b>📥 找回旧世界书总结</b> 一键迁移！</div>';
+    }).join('') : '<div class="nzwx-empty" style="padding:18px 8px;">世界书中尚未创建按人物区分的 <b>' + esc(WORLDBOOK_SUMMARY_PREFIX) + '角色名]</b> 绿灯条目。<br>每个角色/群聊各自独立满 ' + interval + ' 层后（或点击会话内 ⚡），将自动生成该人物专属绿灯防递归总结，并收束至最近 10 层。<br>如果你刚升级过世界书（如 v20→v21），可点上方 <b>📥 找回旧世界书总结</b> 一键迁移！</div>';
     return head +
       '<div class="nzwx-sum-card" style="margin-bottom:8px;">' +
         '<div class="nzwx-sum-card-head" style="flex-wrap:wrap;gap:4px;">' +
