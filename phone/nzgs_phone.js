@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.31.0";
+  var NZGS_PHONE_VER = "2.32.0";
   /*NZGS_NOTICE_BEGIN
+v2.32.0 更新：
+· **【厄什栗（白银之城联动）】升级为可勾选可选支线（默认关闭，与容妍同款）**：未勾选时世界书与 RUBY 保持关闭不占 Token，桌面状态栏、旧版手机状态栏、版本切换器与悬浮小手机全页面置灰不可点击；勾选后**高中篇与大学篇均可激活**，旧档 1–2 轮内自动自然初遇！
+· **可爱反差与社区梗升级**：新增「恶势力 / 恶势力小姐」谐音打趣反应（鼓脸害羞抗议、收蓝莓蛋糕与十分钟牵手保护费），以及日常靴尖轻踩纸页 / NSFW **黑蕾丝吊袜带过膝袜踩踏主导→被攥住脚踝反杀秒怂**的高反差名场面；世界书升级至 **v18**（100 条，防缓存冲突）。
 v2.31.0 更新：
 · 新增第 18 位联动角色 **【厄什栗（Ashley · 白银之城）】**（进厂前健康穿越平行线，无怪病与伤疤；{{user}} 为白银城侦探同位体，初见即有莫名熟悉感）：已接入全部 9 张高清 WebP 立绘、完整状态栏、高潮图、RUBY 第 19 项内心分析与微信/朋友圈联系人（高中/大学均解锁）！
 v2.30.3 更新：
@@ -1141,7 +1144,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.31.0 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.32.0 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -1168,10 +1171,11 @@ NZGS_NOTICE_END*/
   var RECENT_WB_MAX_MSGS = 50;
   var MAX_MOMENTS = 50;
   var MOMENTS_CHRONICLE_LIMIT = 30;
-  var HIGH_SCHOOL_ROSTER = ['沈静婉', '沈星瑶', '沈念安', '林若微', '夏星璃', '唐燃', '沈星洛', '沈葵', '千问大小姐', '林知音', '厄什栗', '程砚', '季明轩'];
+  var HIGH_SCHOOL_ROSTER = ['沈静婉', '沈星瑶', '沈念安', '林若微', '夏星璃', '唐燃', '沈星洛', '沈葵', '千问大小姐', '林知音', '程砚', '季明轩'];
   var UNIVERSITY_ONLY_CHARS = ['陈万万', '月清星', '王落梅', '七海娜娜美'];
-  var EVENT_UNLOCK_CHARS = ['殇殇', '笙笙', '容妍'];
+  var EVENT_UNLOCK_CHARS = ['殇殇', '笙笙', '容妍', '厄什栗'];
   var RONGYAN_OPT_KEY = 'nzgs_rongyan_enabled_v1';
+  var ASHLEY_OPT_KEY = 'nzgs_ashley_enabled_v1';
   var MUSIC_STORE_KEY = 'rfmp.state.v1';
   var UPDATE_REPO = 'ricefall/negz-images';
   var UPDATE_BRANCH = 'main';
@@ -1283,7 +1287,7 @@ NZGS_NOTICE_END*/
     '沈星洛': ['沈星洛', '洛洛'],
     '唐燃': ['唐燃', '燃燃'],
     '七海娜娜美': ['七海娜娜美', '娜娜美'],
-    '厄什栗': ['厄什栗', 'Ashley', '蓝玫瑰姑娘']
+    '厄什栗': ['厄什栗', '恶势力', 'Ashley', '蓝玫瑰姑娘']
   };
   function getCharTriggerKeys(name) {
     var nm = String(name || '').trim();
@@ -5201,10 +5205,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveRongYanBookName();
     if (!bkName) {
-      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v17', null); } catch (_) {}
+      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v18', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v17」', '逆转高三 · 容妍支线');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v18」', '逆转高三 · 容妍支线');
       } catch (_) {}
       return false;
     }
@@ -5263,10 +5267,152 @@ NZGS_NOTICE_END*/
     if (isPhoneOpen && !isTypingInput) renderModal();
     return on;
   }
+  function isAshleyActive() {
+    try {
+      var saved = hostWin.localStorage.getItem(ASHLEY_OPT_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch (_) {}
+    var entries = (wbCache && Array.isArray(wbCache.entries)) ? wbCache.entries : [];
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i] && entries[i].name === '[人物]厄什栗' && entries[i].enabled) return true;
+    }
+    return false;
+  }
+  function isOptCharLocked(nm) {
+    if (nm === '容妍') return !isRongYanActive();
+    if (nm === '厄什栗') return !isAshleyActive();
+    return false;
+  }
+  async function resolveOptCharBookName(targetEntryName) {
+    var cands = [];
+    function addCand(n) {
+      var s = String(n || '').trim();
+      if (s && cands.indexOf(s) === -1) cands.push(s);
+    }
+    if (wbCache && wbCache.primaryBook) addCand(wbCache.primaryBook);
+    var gbn = findHostFn('getCharWorldbookNames');
+    if (gbn) {
+      try {
+        var bn = await Promise.resolve(gbn('current'));
+        if (bn && bn.primary) addCand(bn.primary);
+        if (bn && Array.isArray(bn.additional)) bn.additional.forEach(addCand);
+      } catch (_) {}
+    }
+    var gchat = findHostFn('getChatWorldbookName');
+    if (gchat) {
+      try { addCand(await Promise.resolve(gchat('current'))); } catch (_) {}
+    }
+    var gAll = findHostFn('getWorldbookNames');
+    if (gAll) {
+      try {
+        var all = await Promise.resolve(gAll());
+        if (Array.isArray(all)) {
+          all.slice().sort(function (a, b) { return rankRyWbName(b) - rankRyWbName(a); }).forEach(addCand);
+        }
+      } catch (_) {}
+    }
+    if (!cands.length) return '';
+    var gWb = findHostFn('getWorldbook');
+    if (!gWb) return cands[0];
+    for (var i = 0; i < cands.length; i++) {
+      try {
+        var entries = await Promise.resolve(gWb(cands[i]));
+        if (Array.isArray(entries)) {
+          for (var j = 0; j < entries.length; j++) {
+            var nm = String((entries[j] && (entries[j].name || entries[j].comment)) || '').trim();
+            if (nm === targetEntryName) return cands[i];
+          }
+        }
+      } catch (_) {}
+    }
+    return '';
+  }
+  async function syncAshleyWorldbookState(enabled) {
+    var on = !!enabled;
+    var uwb = findHostFn('updateWorldbookWith');
+    if (!uwb) {
+      try {
+        var sw = hostWin && hostWin.__NZGS_VERSION_SWITCHER__;
+        if (sw && typeof sw.setAshley === 'function') {
+          await sw.setAshley(on);
+          await loadBoundWorldbook();
+          return true;
+        }
+      } catch (_) {}
+      try { showPhoneToast('厄什栗联动 · 提示', '缺少 updateWorldbookWith，请检查酒馆助手版本', null); } catch (_) {}
+      return false;
+    }
+    var bkName = await resolveOptCharBookName('[人物]厄什栗');
+    if (!bkName) {
+      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v18', null); } catch (_) {}
+      try {
+        var tWarn = hostWin && hostWin.toastr;
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v18」', '逆转高三 · 厄什栗联动');
+      } catch (_) {}
+      return false;
+    }
+    try {
+      var touched = 0;
+      await uwb(bkName, function (entries) {
+        entries.forEach(function (e) {
+          var nm = String((e && (e.name || e.comment)) || '').trim();
+          if (nm === '[人物]厄什栗' || nm === '[人物]厄什栗nsfw' || nm === '[联动引导]厄什栗·旧档初遇引子') {
+            if ('enabled' in e || !('disable' in e)) e.enabled = on;
+            if ('disable' in e) e.disable = !on;
+            touched++;
+          } else if (nm === '厄什栗内心分析') {
+            var k = on ? '【厄什栗内心分析】' : '【厄什栗内心分析_未启用】';
+            if ('enabled' in e || !('disable' in e)) e.enabled = false;
+            if ('disable' in e) e.disable = true;
+            if (e.strategy && typeof e.strategy === 'object') e.strategy = Object.assign({}, e.strategy, { keys: [k] });
+            if ('keys' in e) e.keys = [k];
+            if ('key' in e) e.key = [k];
+            touched++;
+          }
+        });
+        return entries;
+      }, { render: 'immediate' });
+      await persistWbImmediate(bkName);
+      await loadBoundWorldbook();
+      if (touched > 0) {
+        try { showPhoneToast('厄什栗联动已' + (on ? '开启' : '关闭'), '已同步世界书：' + bkName + '（' + touched + '条）', null); } catch (_) {}
+        try {
+          var tOk = hostWin && hostWin.toastr;
+          if (tOk && typeof tOk.success === 'function') tOk.success('厄什栗联动已' + (on ? '开启' : '关闭') + '（已同步世界书：' + bkName + '）', '逆转高三 · 厄什栗联动');
+        } catch (_) {}
+        return true;
+      }
+      return false;
+    } catch (err) {
+      try { showPhoneToast('厄什栗联动 · 同步失败', String((err && err.message) || err), null); } catch (_) {}
+      return false;
+    }
+  }
+  async function setAshleyEnabled(enabled, skipWbSync) {
+    var on = !!enabled;
+    try { hostWin.localStorage.setItem(ASHLEY_OPT_KEY, on ? '1' : '0'); } catch (_) {}
+    if (!skipWbSync) {
+      await syncAshleyWorldbookState(on);
+    }
+    if (!on && activeName === '厄什栗') {
+      activeName = (charNames.filter(function (x) { return !isOptCharLocked(x); })[0]) || '沈静婉';
+    }
+    if (!skipWbSync) {
+      try { hostWin.dispatchEvent(new hostWin.CustomEvent('nzgs-ashley-toggle', { detail: { enabled: on } })); } catch (_) {}
+    }
+    try { syncCommsToStoryPrompt(true); } catch (_) {}
+    try { updateFabStatus(); } catch (_) {}
+    if (isPhoneOpen && !isTypingInput) renderModal();
+    return on;
+  }
   function getContactLockInfo(charName) {
     var nm = String(charName || '').trim();
     if (nm === '容妍') {
       return isRongYanActive() ? { locked: false, reason: '' } : { locked: true, reason: '🔒 未启用（勾选激活）' };
+    }
+    if (nm === '厄什栗') {
+      return isAshleyActive() ? { locked: false, reason: '' } : { locked: true, reason: '🔒 未启用（勾选激活）' };
     }
     if (!nm || !isHighSchoolEra()) return { locked: false, reason: '' };
     if (HIGH_SCHOOL_ROSTER.indexOf(nm) !== -1) return { locked: false, reason: '' };
@@ -5289,7 +5435,7 @@ NZGS_NOTICE_END*/
   function getActiveMomentsRoster() {
     var all = getAllContactsList().map(function (c) { return c.name; });
     return all.filter(function (nm) {
-      if (nm === '容妍' && !isRongYanActive()) return false;
+      if (isOptCharLocked(nm)) return false;
       if (isHighSchoolEra() && getContactLockInfo(nm).locked) return false;
       return true;
     });
@@ -6638,14 +6784,14 @@ NZGS_NOTICE_END*/
       var womb = parseSafePct(r['子宫精液含量']);
       var alert = !!r['今日黄毛是否有行动'];
       return (
-        '<button type="button" class="nzp-contact' + (n === activeName && !(n === '容妍' && !isRongYanActive()) ? ' is-active' : '') + ((n === '容妍' && !isRongYanActive()) ? ' is-locked' : '') + '"' + ((n === '容妍' && !isRongYanActive()) ? ' disabled aria-disabled="true" title="容妍未激活，请勾选启用"' : (' data-open-profile="' + esc(n) + '"')) + '>' +
+        '<button type="button" class="nzp-contact' + (n === activeName && !isOptCharLocked(n) ? ' is-active' : '') + (isOptCharLocked(n) ? ' is-locked' : '') + '"' + (isOptCharLocked(n) ? (' disabled aria-disabled="true" title="' + esc(n) + '未激活，请勾选启用"') : (' data-open-profile="' + esc(n) + '"')) + '>' +
           '<div class="nzp-contact-av">' +
             renderImgTag(viewMode === 'nsfw' ? (imgs.nsfw || imgs.sfw) : imgs.sfw, n, '') +
             (alert ? '<span class="nzp-contact-dot"></span>' : '') +
           '</div>' +
           '<div class="nzp-contact-meta">' +
             '<div class="nzp-contact-name">' + esc(n) + (womb >= 50 ? ' 💗' : '') + '</div>' +
-            '<div class="nzp-contact-sub">' + ((n === '容妍' && !isRongYanActive()) ? '🔒 未激活 · 勾选启用' : (esc(r['生理周期'] || '卵泡期') + ' · D' + esc(r['周期天数'] || 1))) + '</div>' +
+            '<div class="nzp-contact-sub">' + (isOptCharLocked(n) ? '🔒 未激活 · 勾选启用' : (esc(r['生理周期'] || '卵泡期') + ' · D' + esc(r['周期天数'] || 1))) + '</div>' +
             '<div class="nzp-contact-nums">' +
               '<span style="color:#ff99c8;">♥' + aff + '</span>' +
               '<span style="color:#d8b4fe;">✦' + cor + '</span>' +
@@ -7247,9 +7393,10 @@ NZGS_NOTICE_END*/
     return (
       buildUpdateCardHtml() +
       '<div class="nzp-card" style="margin-bottom:10px;border-color:rgba(244,114,182,0.38);">' +
-        '<div style="font-weight:900;font-size:13px;margin-bottom:4px;">🎐 可选平行穿越角色</div>' +
+        '<div style="font-weight:900;font-size:13px;margin-bottom:4px;">🎐 可选平行穿越 / 联动角色</div>' +
         '<label class="nzset-check"><input type="checkbox" data-toggle-rongyan="1"' + (isRongYanActive() ? ' checked' : '') + '> <b>启用容妍支线（高中 / 大学通用）</b></label>' +
-        '<div style="font-size:10.5px;color:rgba(246,239,245,0.68);margin-top:3px;">未勾选时容妍世界书与 RUBY 保持关闭，状态栏与小手机中置灰不可点击。</div>' +
+        '<label class="nzset-check" style="margin-top:4px;"><input type="checkbox" data-toggle-ashley="1"' + (isAshleyActive() ? ' checked' : '') + '> <b>启用厄什栗联动（白银之城 · 高中 / 大学通用）</b></label>' +
+        '<div style="font-size:10.5px;color:rgba(246,239,245,0.68);margin-top:3px;">未勾选时对应世界书与 RUBY 保持关闭，状态栏与小手机中置灰不可点击。</div>' +
       '</div>' +
       '<div class="nzp-card">' +
         '<div style="font-weight:900;font-size:13px;margin-bottom:6px;">📡 副 API 与 Izumi 专调预设</div>' +
@@ -7796,9 +7943,27 @@ NZGS_NOTICE_END*/
     );
   }
 
+  function buildAshleyPhoneCardHtml() {
+    var ashOn = isAshleyActive();
+    var ashImgs = CHARACTER_IMAGES['厄什栗'] || {};
+    return (
+      '<div class="nzp-card" style="margin-top:8px;border-color:rgba(96,165,250,0.45);background:linear-gradient(155deg,rgba(30,58,138,0.32),rgba(19,14,32,0.72));' + (ashOn ? '' : 'opacity:0.78;') + '">' +
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">' +
+          '<div class="nzp-mini-av" style="width:42px;height:42px;flex-shrink:0;' + (ashOn ? '' : 'filter:grayscale(100%);') + '">' + renderImgTag(ashImgs.sfw, '厄什栗', '') + '</div>' +
+          '<div style="min-width:0;flex:1;">' +
+            '<div style="font-size:13px;font-weight:900;color:#bfdbfe;">🌹 厄什栗（恶势力）· 白银之城联动</div>' +
+            '<div style="font-size:10px;color:#dbeafe;">' + (ashOn ? '已启用 · 旧档将在 1–2 轮内自然初遇（进厂前健康线）' : '未激活（勾选下方开关即可在高中/大学启用）') + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<label class="nzdb-switch" style="margin-bottom:5px;"><input type="checkbox" data-toggle-ashley="1"' + (ashOn ? ' checked' : '') + '> 启用厄什栗联动支线（高中/大学通用）</label>' +
+        '<div style="font-size:10.5px;color:rgba(219,234,254,0.82);line-height:1.45;">试试喊她「恶势力」或「恶势力小姐」看她鼓脸抗议收蓝莓蛋糕保护费，亲密后更有黑丝轻踩反差！</div>' +
+      '</div>'
+    );
+  }
+
   function buildMoreAppHtml(timeInfo, yueInfo) {
     var inner = '';
-    if (moreTab === 'yue') inner = buildYueAppHtml(yueInfo) + buildFenglingPhoneCardHtml();
+    if (moreTab === 'yue') inner = buildYueAppHtml(yueInfo) + buildFenglingPhoneCardHtml() + buildAshleyPhoneCardHtml();
     else if (moreTab === 'wb') inner = buildWorldbookAppHtml();
     else if (moreTab === 'api') inner = buildApiSettingsHtml();
     else if (moreTab === 'db') inner = buildDbSettingsHtml();
@@ -8261,9 +8426,12 @@ NZGS_NOTICE_END*/
     var mpVol = root.querySelector('[data-mp-vol="1"]');
     if (mpVol) mpVol.addEventListener('input', function () { musicEngine.setVolume(Number(mpVol.value) / 100); });
 
-    // 可选容妍支线勾选开关 & 风灵正文/RUBY扫描同步
+    // 可选容妍 / 厄什栗联动勾选开关 & 风灵正文/RUBY扫描同步
     root.querySelectorAll('[data-toggle-rongyan]').forEach(function (chk) {
       chk.addEventListener('change', function () { setRongYanEnabled(!!chk.checked, false); });
+    });
+    root.querySelectorAll('[data-toggle-ashley]').forEach(function (chk) {
+      chk.addEventListener('change', function () { setAshleyEnabled(!!chk.checked, false); });
     });
     root.querySelectorAll('[data-fl-resync]').forEach(function (btn) {
       btn.addEventListener('click', function () { syncFenglingFromStory(true, false); });
@@ -8496,7 +8664,7 @@ NZGS_NOTICE_END*/
   }
 
   function buildProfileAppHtml() {
-    if (activeName === '容妍' && !isRongYanActive()) activeName = (charNames.filter(function (x) { return x !== '容妍'; })[0]) || '沈静婉';
+    if (isOptCharLocked(activeName)) activeName = (charNames.filter(function (x) { return !isOptCharLocked(x); })[0]) || '沈静婉';
     var cur = stateData['角色状态'][activeName] || {};
     var imgs = CHARACTER_IMAGES[activeName] || {};
     var aff = clamp(cur['好感度'] || 0, 0, 100);
@@ -8518,7 +8686,7 @@ NZGS_NOTICE_END*/
     var storyHtml = charNames.map(function (n) {
       var ci = CHARACTER_IMAGES[n] || {};
       return (
-        '<button type="button" class="nzp-story-item' + (n === activeName && !(n === '容妍' && !isRongYanActive()) ? ' is-active' : '') + ((n === '容妍' && !isRongYanActive()) ? ' is-locked' : '') + '"' + ((n === '容妍' && !isRongYanActive()) ? ' disabled aria-disabled="true" title="容妍未激活，请勾选启用"' : (' data-select-char="' + esc(n) + '"')) + '>' +
+        '<button type="button" class="nzp-story-item' + (n === activeName && !isOptCharLocked(n) ? ' is-active' : '') + (isOptCharLocked(n) ? ' is-locked' : '') + '"' + (isOptCharLocked(n) ? (' disabled aria-disabled="true" title="' + esc(n) + '未激活，请勾选启用"') : (' data-select-char="' + esc(n) + '"')) + '>' +
           '<span class="nzp-story-ring">' + renderImgTag(ci.sfw, n, '') + '</span>' +
           '<span class="nzp-story-name">' + esc(n) + '</span>' +
         '</button>'
@@ -8794,7 +8962,7 @@ NZGS_NOTICE_END*/
       btn.addEventListener('click', function () { activeApp = btn.getAttribute('data-nav-app'); renderModal(); });
     });
     root.querySelectorAll('[data-open-profile]').forEach(function (btn) {
-      btn.addEventListener('click', function () { var tgtP = btn.getAttribute('data-open-profile'); if (tgtP === '容妍' && !isRongYanActive()) return; activeName = tgtP; activeApp = 'profile'; renderModal(); });
+      btn.addEventListener('click', function () { var tgtP = btn.getAttribute('data-open-profile'); if (isOptCharLocked(tgtP)) return; activeName = tgtP; activeApp = 'profile'; renderModal(); });
     });
     var storyBar = root.querySelector('[data-story-bar="1"]');
     var storyDragged = false;
@@ -8846,7 +9014,7 @@ NZGS_NOTICE_END*/
         if (storyDragged) { ev.preventDefault(); ev.stopPropagation(); return; }
         if (storyBar) storyScrollLeft = storyBar.scrollLeft;
         var tgtS = btn.getAttribute('data-select-char');
-        if (tgtS === '容妍' && !isRongYanActive()) return;
+        if (isOptCharLocked(tgtS)) return;
         activeName = tgtS;
         renderModal();
       });
@@ -9373,14 +9541,14 @@ NZGS_NOTICE_END*/
       var _markReady = function () { if (_readyDone) return; _readyDone = true; try { if (_curBootMeta && typeof _curBootMeta.ready === 'function') _curBootMeta.ready(); } catch (_) {} };
       try { hostWin.setTimeout(_markReady, 300); } catch (_) {}
       try {
-        var _onRyToggle = function (ev) {
-          var en = ev && ev.detail ? !!ev.detail.enabled : isRongYanActive();
-          if (!en && activeName === '容妍') activeName = (charNames.filter(function (x) { return x !== '容妍'; })[0]) || '沈静婉';
+        var _onOptToggle = function () {
+          if (isOptCharLocked(activeName)) activeName = (charNames.filter(function (x) { return !isOptCharLocked(x); })[0]) || '沈静婉';
           try { updateFabStatus(); } catch (_) {}
           if (isPhoneOpen && !isTypingInput) renderModal();
         };
-        hostWin.addEventListener('nzgs-rongyan-toggle', _onRyToggle);
-        unbinders.push(function () { try { hostWin.removeEventListener('nzgs-rongyan-toggle', _onRyToggle); } catch (_) {} });
+        hostWin.addEventListener('nzgs-rongyan-toggle', _onOptToggle);
+        hostWin.addEventListener('nzgs-ashley-toggle', _onOptToggle);
+        unbinders.push(function () { try { hostWin.removeEventListener('nzgs-rongyan-toggle', _onOptToggle); hostWin.removeEventListener('nzgs-ashley-toggle', _onOptToggle); } catch (_) {} });
       } catch (_) {}
       DBAdapter.loadChatState(getCurrentChatId()).then(function () {
         _markReady();
@@ -9406,6 +9574,8 @@ NZGS_NOTICE_END*/
     updater: liveUpdater,
     isRongYanActive: isRongYanActive,
     setRongYanEnabled: setRongYanEnabled,
+    isAshleyActive: isAshleyActive,
+    setAshleyEnabled: setAshleyEnabled,
     syncFenglingFromStory: syncFenglingFromStory,
     getEffectiveFengling: getEffectiveFenglingState,
     open: openPhone,
