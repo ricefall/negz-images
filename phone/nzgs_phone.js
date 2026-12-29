@@ -6,8 +6,10 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.35.0";
+  var NZGS_PHONE_VER = "2.35.1";
   /*NZGS_NOTICE_BEGIN
+v2.35.1 更新：
+· 适配 **`逆转高三世界书_v27`**（122 条）：补齐 6 位新角色（温舒柠 / 姜绯韵 / 谢清霜 / 纪晚栀 / 秦烈薇 / 黎初桃）的完整 **`[人物]XXXnsfw` 档案**（精准匹配 `*_lingerie.webp` 与六大部位四阶段敏感度）与 **6 项 `XXX内心分析` RUBY 提示词**，同步扩展 **RUBYAnalyzer 预设任务 19 → 25 项**（`cycleLength = 48`）；修复 `秦烈薇` 条目残留称呼 `红梅姐 → 烈薇姐`。
 v2.35.0 更新：
 · **6 位新角色全面改名 + 54 张高清 WebP 立绘上传四通道直连图床**：`许软软 → 温舒柠`、`冯丽华 → 姜绯韵`、`马淑芬 → 谢清霜`、`曹雅萍 → 纪晚栀`、`雷红梅 → 秦烈薇`、`苏浅浅 → 黎初桃`。
 · **状态栏与悬浮小手机升级至 24 角色完全体**：桌面状态栏 / 旧版手机状态栏 / 高潮插图 / 悬浮小手机档案、微信私聊群聊、朋友圈与 **🗺️ 江城地图** 全部接入 6 位新角色（高中/大学均可解锁，实时在场绿点与红点联动）。
@@ -5508,10 +5510,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveRongYanBookName();
     if (!bkName) {
-      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v26', null); } catch (_) {}
+      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v27', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v26」', '逆转高三 · 容妍支线');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v27」', '逆转高三 · 容妍支线');
       } catch (_) {}
       return false;
     }
@@ -5648,10 +5650,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveOptCharBookName('[人物]厄什栗');
     if (!bkName) {
-      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v26', null); } catch (_) {}
+      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v27', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v26」', '逆转高三 · 厄什栗联动');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v27」', '逆转高三 · 厄什栗联动');
       } catch (_) {}
       return false;
     }
