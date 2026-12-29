@@ -6,8 +6,10 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.33.3";
+  var NZGS_PHONE_VER = "2.33.4";
   /*NZGS_NOTICE_BEGIN
+v2.33.4 更新：
+· 适配 **`逆转高三世界书_v22`**：大幅压缩非角色设定条目 Token（消除跨条目冗余）、新增蓝灯 **`[恋爱演绎]`** 与 **`[暧昧阶段]70~90好感度暧昧期互动与牵手铁律`**、为全部 21 份角色人设补齐个性化 **暧昧 / 恋爱 / 做爱偏好姿势**、下调家庭三人组 14 个开局初始好感（高中 `<70`、大学 `70~75`），并全面翻新 **夏星璃**（小吃摊探索 × 高档料理、主动逗人小动作、喜欢在信任的人怀里哭）。
 v2.33.3 更新：
 · 适配 **`逆转高三世界书_v21`**：新增蓝灯 **`[敏感度系统]全身六大部位四阶段开发与实时演绎协议`**（覆盖 `胸 / 口 / 乳头 / 小穴 / 菊穴 / 尿道` × `一阶0~24 / 二阶25~49 / 三阶50~74 / 四阶75~100`，含生理周期放大与日常 SFW 暗流渗透）；三端状态栏同步升级四阶段标签显示！
 v2.33.2 更新：
@@ -1153,7 +1155,7 @@ NZGS_NOTICE_END*/
   }
 
 /* =====================================================================
- * 逆转高三 · 悬浮小手机 v2.33.3 扩展模块
+ * 逆转高三 · 悬浮小手机 v2.33.4 扩展模块
  * 包含：
  *   1. WorldbookBridge（18位角色100%走绑定世界书完整人设/NSFW/版本覆写，0截断、无内置简陋人设 + 总结仅写世界书自动插入）
  *   2. DBAdapter（IndexedDB + ST Chat Vars + 蚀心入魔·数据库 最近100条完整纪要正文+重要对话+大总结/总体大纲只读适配；绝不向数据库写入聊天总结）
@@ -5481,10 +5483,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveRongYanBookName();
     if (!bkName) {
-      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v21', null); } catch (_) {}
+      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v22', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v21」', '逆转高三 · 容妍支线');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v22」', '逆转高三 · 容妍支线');
       } catch (_) {}
       return false;
     }
@@ -5621,10 +5623,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveOptCharBookName('[人物]厄什栗');
     if (!bkName) {
-      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v21', null); } catch (_) {}
+      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v22', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v21」', '逆转高三 · 厄什栗联动');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v22」', '逆转高三 · 厄什栗联动');
       } catch (_) {}
       return false;
     }
