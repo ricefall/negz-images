@@ -6,8 +6,10 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.35.1";
+  var NZGS_PHONE_VER = "2.35.2";
   /*NZGS_NOTICE_BEGIN
+v2.35.2 更新：
+· **修复更新角色卡/切换世界书后已勾选的扩展 DLC（容妍 / 厄什栗）与角色版本需手动重开的问题**：启动时及每次切换世界书时自动比对 `localStorage` 已保存偏好与当前世界书真实开关/RUBY 触发词，发现漂移即自动一次性写回并 `saveWorldInfo(..., true)` 落盘（悬浮小手机与角色版本切换器双保险防竞态，仅首次安装默认关闭）。
 v2.35.1 更新：
 · 适配 **`逆转高三世界书_v27`**（122 条）：补齐 6 位新角色（温舒柠 / 姜绯韵 / 谢清霜 / 纪晚栀 / 秦烈薇 / 黎初桃）的完整 **`[人物]XXXnsfw` 档案**（精准匹配 `*_lingerie.webp` 与六大部位四阶段敏感度）与 **6 项 `XXX内心分析` RUBY 提示词**，同步扩展 **RUBYAnalyzer 预设任务 19 → 25 项**（`cycleLength = 48`）；修复 `秦烈薇` 条目残留称呼 `红梅姐 → 烈薇姐`。
 v2.35.0 更新：
@@ -3297,6 +3299,9 @@ NZGS_NOTICE_END*/
         await persistWbImmediate(bookName);
         if (summaryCnt > 0) saveSummaryBackupToLocal(currentChatId, chatState.wbSummaries);
         await loadBoundWorldbook();
+        if (typeof reconcileSavedDlcWorldbookState === 'function') {
+          try { await reconcileSavedDlcWorldbookState(bookName, { silent: !!options.silentDlc }); } catch (_) {}
+        }
         if (adoptedLegacy) {
           try { await DBAdapter.saveChatState(currentChatId, chatState); } catch (_) {}
         }
@@ -5692,6 +5697,143 @@ NZGS_NOTICE_END*/
     } catch (err) {
       try { showPhoneToast('厄什栗联动 · 同步失败', String((err && err.message) || err), null); } catch (_) {}
       return false;
+    }
+  }
+  async function reconcileSavedDlcWorldbookState(targetBookHint, opts) {
+    var options = opts || {};
+    var rySaved = null, ashSaved = null;
+    try { rySaved = hostWin.localStorage.getItem(RONGYAN_OPT_KEY); } catch (_) {}
+    try { ashSaved = hostWin.localStorage.getItem(ASHLEY_OPT_KEY); } catch (_) {}
+    var hasRy = (rySaved === '1' || rySaved === '0');
+    var hasAsh = (ashSaved === '1' || ashSaved === '0');
+    if (!hasRy && !hasAsh) return { ok: true, changed: false, restored: [] };
+
+    if (hostWin && hostWin.__NZGS_DLC_RECONCILE_INFLIGHT__) {
+      return { ok: true, skipped: 'inflight', changed: false, restored: [] };
+    }
+    var uwb = findHostFn('updateWorldbookWith');
+    var gwb = findHostFn('getWorldbook');
+    if (!uwb || !gwb) return { ok: false, skipped: 'missing_api', changed: false, restored: [] };
+
+    if (hostWin) hostWin.__NZGS_DLC_RECONCILE_INFLIGHT__ = true;
+    try {
+      var bkName = String(targetBookHint || '').trim();
+      if (!bkName) {
+        try {
+          var res = await resolveActivePhoneWorldbook();
+          bkName = String((res && res.targetBook) || '').trim();
+        } catch (_) {}
+      }
+      if (!bkName) return { ok: false, skipped: 'no_book', changed: false, restored: [] };
+
+      var curEntries = [];
+      try { curEntries = await Promise.resolve(gwb(bkName)); } catch (_) { curEntries = []; }
+      if (!Array.isArray(curEntries) || !curEntries.length) return { ok: false, skipped: 'empty_book', changed: false, restored: [] };
+
+      function isEntOn(e) {
+        if (!e) return false;
+        if (typeof e.enabled === 'boolean') return e.enabled;
+        if (typeof e.disable === 'boolean') return !e.disable;
+        return true;
+      }
+      function getEntKeys(e) {
+        if (e && e.strategy && Array.isArray(e.strategy.keys)) return e.strategy.keys.map(String);
+        if (e && Array.isArray(e.keys)) return e.keys.map(String);
+        if (e && Array.isArray(e.key)) return e.key.map(String);
+        return [];
+      }
+
+      var ryWantOn = rySaved === '1';
+      var ashWantOn = ashSaved === '1';
+      var ryNeedSync = false, ashNeedSync = false;
+      var hasRyInBook = false, hasAshInBook = false;
+
+      for (var i = 0; i < curEntries.length; i++) {
+        var e = curEntries[i];
+        var nm = String((e && (e.name || e.comment)) || '').trim();
+        if (hasRy) {
+          if (nm === '[人物]容妍' || nm === '[人物]容妍nsfw' || nm === '[角色外挂]容妍·许风灵与许愿系统') {
+            hasRyInBook = true;
+            if (isEntOn(e) !== ryWantOn) ryNeedSync = true;
+          } else if (nm === '容妍内心分析' || nm === '风灵许愿系统记录') {
+            hasRyInBook = true;
+            var expRyK = nm === '容妍内心分析' ? (ryWantOn ? '【容妍内心分析】' : '【容妍内心分析_未启用】') : (ryWantOn ? '【风灵许愿系统记录】' : '【风灵许愿系统记录_未启用】');
+            var ksR = getEntKeys(e);
+            if (isEntOn(e) !== false || ksR.length !== 1 || ksR[0] !== expRyK) ryNeedSync = true;
+          }
+        }
+        if (hasAsh) {
+          if (nm === '[人物]厄什栗' || nm === '[人物]厄什栗nsfw' || nm === '[联动引导]厄什栗·旧档初遇引子') {
+            hasAshInBook = true;
+            if (isEntOn(e) !== ashWantOn) ashNeedSync = true;
+          } else if (nm === '厄什栗内心分析') {
+            hasAshInBook = true;
+            var expAshK = ashWantOn ? '【厄什栗内心分析】' : '【厄什栗内心分析_未启用】';
+            var ksA = getEntKeys(e);
+            if (isEntOn(e) !== false || ksA.length !== 1 || ksA[0] !== expAshK) ashNeedSync = true;
+          }
+        }
+      }
+
+      if (!ryNeedSync && !ashNeedSync) return { ok: true, changed: false, restored: [], bookName: bkName };
+
+      var restored = [];
+      await uwb(bkName, function (entries) {
+        entries.forEach(function (e) {
+          var nm = String((e && (e.name || e.comment)) || '').trim();
+          if (ryNeedSync && hasRyInBook) {
+            if (nm === '[人物]容妍' || nm === '[人物]容妍nsfw' || nm === '[角色外挂]容妍·许风灵与许愿系统') {
+              if ('enabled' in e || !('disable' in e)) e.enabled = ryWantOn;
+              if ('disable' in e) e.disable = !ryWantOn;
+            } else if (nm === '容妍内心分析' || nm === '风灵许愿系统记录') {
+              var kR = nm === '容妍内心分析' ? (ryWantOn ? '【容妍内心分析】' : '【容妍内心分析_未启用】') : (ryWantOn ? '【风灵许愿系统记录】' : '【风灵许愿系统记录_未启用】');
+              if ('enabled' in e || !('disable' in e)) e.enabled = false;
+              if ('disable' in e) e.disable = true;
+              if (e.strategy && typeof e.strategy === 'object') e.strategy = Object.assign({}, e.strategy, { keys: [kR] });
+              if ('keys' in e) e.keys = [kR];
+              if ('key' in e) e.key = [kR];
+            }
+          }
+          if (ashNeedSync && hasAshInBook) {
+            if (nm === '[人物]厄什栗' || nm === '[人物]厄什栗nsfw' || nm === '[联动引导]厄什栗·旧档初遇引子') {
+              if ('enabled' in e || !('disable' in e)) e.enabled = ashWantOn;
+              if ('disable' in e) e.disable = !ashWantOn;
+            } else if (nm === '厄什栗内心分析') {
+              var kA = ashWantOn ? '【厄什栗内心分析】' : '【厄什栗内心分析_未启用】';
+              if ('enabled' in e || !('disable' in e)) e.enabled = false;
+              if ('disable' in e) e.disable = true;
+              if (e.strategy && typeof e.strategy === 'object') e.strategy = Object.assign({}, e.strategy, { keys: [kA] });
+              if ('keys' in e) e.keys = [kA];
+              if ('key' in e) e.key = [kA];
+            }
+          }
+        });
+        return entries;
+      }, { render: 'immediate' });
+
+      if (ryNeedSync && ryWantOn && hasRyInBook) restored.push('容妍支线');
+      if (ashNeedSync && ashWantOn && hasAshInBook) restored.push('厄什栗联动');
+
+      await persistWbImmediate(bkName);
+      await loadBoundWorldbook();
+      if (ryNeedSync && ryWantOn) {
+        try { syncFenglingFromStory(false, true).catch(function () {}); } catch (_) {}
+      }
+      try { syncCommsToStoryPrompt(true); } catch (_) {}
+      try { updateFabStatus(); } catch (_) {}
+      if (isPhoneOpen && !isTypingInput) renderModal();
+      if (restored.length && !options.silent) {
+        try { showPhoneToast('✨ 已自动保留已开启的扩展 DLC', '已同步恢复：' + restored.join('、') + ' → 《' + bkName + '》', null); } catch (_) {}
+        try {
+          var tOk = hostWin && hostWin.toastr;
+          if (tOk && typeof tOk.success === 'function') tOk.success('已自动恢复上次开启的扩展：' + restored.join('、') + '（' + bkName + '）', '逆转高三 · DLC 自动保留');
+        } catch (_) {}
+      }
+      return { ok: true, changed: true, restored: restored, bookName: bkName };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err), changed: false, restored: [] };
+    } finally {
+      if (hostWin) hostWin.__NZGS_DLC_RECONCILE_INFLIGHT__ = false;
     }
   }
   async function setAshleyEnabled(enabled, skipWbSync) {
@@ -10247,6 +10389,7 @@ NZGS_NOTICE_END*/
     detectMvuSensorEvents: detectMvuSensorEvents,
     syncMomentsToWorldbook: syncMomentsToWorldbook,
     travelToMapSpot: travelToMapSpot,
+    reconcileSavedDlc: reconcileSavedDlcWorldbookState,
     getMapZones: getVisibleMapZones,
     openCompatPicker: function () { compatPickerForceOpen = true; if (isPhoneOpen) renderModal(); },
     music: musicEngine,
