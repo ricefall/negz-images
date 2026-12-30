@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.35.2";
+  var NZGS_PHONE_VER = "2.36.0";
   /*NZGS_NOTICE_BEGIN
+v2.36.0 更新：
+· **彻底防止小手机触发正文世界书条目**：`[小手机朋友圈]` 改为绿灯按需触发（仅 `朋友圈 / 刷朋友圈 / 发朋友圈 / 小手机 / 手机动态 / 微信动态 / 点赞` 触发）+ 强制 `scanDepth = 1`；全部小手机条目统一加上 `scanDepth = 1`、关闭全套匹配项与双向防递归，`injectPrompts` 双写 `should_scan: false, scan: false`！
+· **适配 `逆转高三世界书_v28`（大幅瘦身，告别开局 17w Token 爆炸）**：14 个开场白 `<JSONPatch>` 瘦身为增量补丁（仅写本场实际在场角色，其余交由 `[initvar]` 与大学开局 `ZOD` 自动补齐）+ 新增历史层变量隐藏正则；保留 `妈妈 / 姐姐 / 妹妹` 等自然称呼、仅删单字 `妈/姐` 与极端高频噪音词；全部 NSFW 加中文亲密门控 + `scanDepth = 1`；`[恋爱演绎]/[暧昧阶段]` 与 **25 项 RUBY 输出全部转为绿灯按需触发**！
 v2.35.2 更新：
 · **修复更新角色卡/切换世界书后已勾选的扩展 DLC（容妍 / 厄什栗）与角色版本需手动重开的问题**：启动时及每次切换世界书时自动比对 `localStorage` 已保存偏好与当前世界书真实开关/RUBY 触发词，发现漂移即自动一次性写回并 `saveWorldInfo(..., true)` 落盘（悬浮小手机与角色版本切换器双保险防竞态，仅首次安装默认关闭）。
 v2.35.1 更新：
@@ -1201,6 +1204,7 @@ NZGS_NOTICE_END*/
   var WORLDBOOK_SUMMARY_PREFIX = '[小手机聊天总结·';
   var WORLDBOOK_RECENT_PREFIX = '[小手机近期·';
   var WORLDBOOK_MOMENTS_TITLE = '[小手机朋友圈]';
+  var WORLDBOOK_MOMENTS_KEYS = ['朋友圈', '刷朋友圈', '发朋友圈', '小手机', '手机动态', '微信动态', '点赞'];
   var SUMMARY_BACKUP_KEY = 'nzgs_phone_wb_summaries_backup_v1';
   var lastSyncedBookName = '';
   var WORLDBOOK_MOMENTS_MAX = 20;
@@ -2443,6 +2447,17 @@ NZGS_NOTICE_END*/
     entryObj.prevent_recursion = true;
     entryObj.excludeRecursion = true;
     entryObj.exclude_recursion = true;
+    entryObj.scanDepth = 1;
+    entryObj.scan_depth = 1;
+    if (entryObj.strategy && typeof entryObj.strategy === 'object') {
+      entryObj.strategy = Object.assign({}, entryObj.strategy, { scan_depth: 1 });
+    }
+    entryObj.matchPersonaDescription = false;
+    entryObj.matchCharacterDescription = false;
+    entryObj.matchCharacterPersonality = false;
+    entryObj.matchCharacterDepthPrompt = false;
+    entryObj.matchScenario = false;
+    entryObj.matchCreatorNotes = false;
     var oldRec = (entryObj.recursion && typeof entryObj.recursion === 'object') ? entryObj.recursion : {};
     entryObj.recursion = Object.assign({}, oldRec, {
       prevent_outgoing: true,
@@ -3087,7 +3102,7 @@ NZGS_NOTICE_END*/
       return lines.join('\n');
     });
     return [
-      '【微信朋友圈最新动态（共' + list.length + '条，上限保留最近' + WORLDBOOK_MOMENTS_MAX + '条；包含点赞与全部评论，认识发帖人的角色可在正文中自然提及）】',
+      '【微信朋友圈最新动态（共' + list.length + '条，上限保留最近' + WORLDBOOK_MOMENTS_MAX + '条；仅作手机背景参考，严禁在正文无故点名或牵扯未到场角色）】',
       blocks.join('\n\n')
     ].join('\n\n');
   }
@@ -3126,11 +3141,12 @@ NZGS_NOTICE_END*/
             nextObj.content = content;
             nextObj.enabled = true;
             nextObj.disable = false;
-            nextObj.constant = true;
-            nextObj.key = [];
-            nextObj.keys = [];
-            nextObj.strategy = { type: 'constant', keys: [] };
-            applyAntiRecursionFlags(nextObj); // 防止蓝灯[小手机朋友圈]递归激活其他世界书条目，避免额外 token 消耗
+            nextObj.constant = false;
+            nextObj.selective = true;
+            nextObj.key = WORLDBOOK_MOMENTS_KEYS.slice();
+            nextObj.keys = WORLDBOOK_MOMENTS_KEYS.slice();
+            nextObj.strategy = { type: 'selective', keys: WORLDBOOK_MOMENTS_KEYS.slice(), scan_depth: 1 };
+            applyAntiRecursionFlags(nextObj); // 绿灯按需触发 + scanDepth=1 + 全防递归，杜绝小手机刷屏激活正文条目
             kept.push(nextObj);
           }
           return kept;
@@ -3285,10 +3301,11 @@ NZGS_NOTICE_END*/
             mObj.content = momentsContent;
             mObj.enabled = true;
             mObj.disable = false;
-            mObj.constant = true;
-            mObj.key = [];
-            mObj.keys = [];
-            mObj.strategy = { type: 'constant', keys: [] };
+            mObj.constant = false;
+            mObj.selective = true;
+            mObj.key = WORLDBOOK_MOMENTS_KEYS.slice();
+            mObj.keys = WORLDBOOK_MOMENTS_KEYS.slice();
+            mObj.strategy = { type: 'selective', keys: WORLDBOOK_MOMENTS_KEYS.slice(), scan_depth: 1 };
             applyAntiRecursionFlags(mObj);
             kept.push(mObj);
           }
@@ -5379,7 +5396,8 @@ NZGS_NOTICE_END*/
           depth: 1,
           role: 'system',
           content: '[风灵变量同步提醒] 若本轮正文出现容妍向许风灵许愿、消耗免费愿望或跨过凌晨零点点数结算，请务必在 <JSONPatch> 中同步更新 /风灵许愿追踪（是否已穿越登场、剩余免费愿望、当前许愿点数、今日零点播报简述、已生效愿望）。',
-          should_scan: false
+          should_scan: false,
+          scan: false
         }], { once: false });
       } catch (_) {}
     }
@@ -5407,7 +5425,7 @@ NZGS_NOTICE_END*/
     }
     sections.push('</nzgs_phone_recent>');
     try {
-      inject([{ id: INJECT_ID, position: 'in_chat', depth: 1, role: 'system', content: sections.join('\n'), should_scan: false }], { once: false });
+      inject([{ id: INJECT_ID, position: 'in_chat', depth: 1, role: 'system', content: sections.join('\n'), should_scan: false, scan: false }], { once: false });
     } catch (_) {}
   }
 
@@ -5515,10 +5533,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveRongYanBookName();
     if (!bkName) {
-      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v27', null); } catch (_) {}
+      try { showPhoneToast('容妍支线 · 未找到条目', '当前世界书未包含「[人物]容妍」，请绑定逆转高三世界书_v28', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v27」', '逆转高三 · 容妍支线');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]容妍」，请确认已绑定「逆转高三世界书_v28」', '逆转高三 · 容妍支线');
       } catch (_) {}
       return false;
     }
@@ -5655,10 +5673,10 @@ NZGS_NOTICE_END*/
     }
     var bkName = await resolveOptCharBookName('[人物]厄什栗');
     if (!bkName) {
-      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v27', null); } catch (_) {}
+      try { showPhoneToast('厄什栗联动 · 未找到条目', '当前世界书未包含「[人物]厄什栗」，请绑定逆转高三世界书_v28', null); } catch (_) {}
       try {
         var tWarn = hostWin && hostWin.toastr;
-        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v27」', '逆转高三 · 厄什栗联动');
+        if (tWarn && typeof tWarn.warning === 'function') tWarn.warning('当前世界书未包含「[人物]厄什栗」，请确认已绑定「逆转高三世界书_v28」', '逆转高三 · 厄什栗联动');
       } catch (_) {}
       return false;
     }
