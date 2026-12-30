@@ -6,8 +6,10 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.36.0";
+  var NZGS_PHONE_VER = "2.36.1";
   /*NZGS_NOTICE_BEGIN
+v2.36.1 更新：
+· **恢复小手机与正文的自然联动**（撤销 v2.36.0 对 `[小手机朋友圈]` 改绿灯与 `scanDepth = 1` 限制）：`[小手机朋友圈]` 恢复为**蓝灯常驻**（保留双向防递归，不递归激活其他条目），并还原提示语允许正文自然提及朋友圈动态；保留 `injectPrompts` 的 `should_scan: false, scan: false` 及 **`逆转高三世界书_v28`** 的全部开场白瘦身 / NSFW 门控 / 25 项绿灯 RUBY 优化。
 v2.36.0 更新：
 · **彻底防止小手机触发正文世界书条目**：`[小手机朋友圈]` 改为绿灯按需触发（仅 `朋友圈 / 刷朋友圈 / 发朋友圈 / 小手机 / 手机动态 / 微信动态 / 点赞` 触发）+ 强制 `scanDepth = 1`；全部小手机条目统一加上 `scanDepth = 1`、关闭全套匹配项与双向防递归，`injectPrompts` 双写 `should_scan: false, scan: false`！
 · **适配 `逆转高三世界书_v28`（大幅瘦身，告别开局 17w Token 爆炸）**：14 个开场白 `<JSONPatch>` 瘦身为增量补丁（仅写本场实际在场角色，其余交由 `[initvar]` 与大学开局 `ZOD` 自动补齐）+ 新增历史层变量隐藏正则；保留 `妈妈 / 姐姐 / 妹妹` 等自然称呼、仅删单字 `妈/姐` 与极端高频噪音词；全部 NSFW 加中文亲密门控 + `scanDepth = 1`；`[恋爱演绎]/[暧昧阶段]` 与 **25 项 RUBY 输出全部转为绿灯按需触发**！
@@ -1204,7 +1206,6 @@ NZGS_NOTICE_END*/
   var WORLDBOOK_SUMMARY_PREFIX = '[小手机聊天总结·';
   var WORLDBOOK_RECENT_PREFIX = '[小手机近期·';
   var WORLDBOOK_MOMENTS_TITLE = '[小手机朋友圈]';
-  var WORLDBOOK_MOMENTS_KEYS = ['朋友圈', '刷朋友圈', '发朋友圈', '小手机', '手机动态', '微信动态', '点赞'];
   var SUMMARY_BACKUP_KEY = 'nzgs_phone_wb_summaries_backup_v1';
   var lastSyncedBookName = '';
   var WORLDBOOK_MOMENTS_MAX = 20;
@@ -2447,17 +2448,6 @@ NZGS_NOTICE_END*/
     entryObj.prevent_recursion = true;
     entryObj.excludeRecursion = true;
     entryObj.exclude_recursion = true;
-    entryObj.scanDepth = 1;
-    entryObj.scan_depth = 1;
-    if (entryObj.strategy && typeof entryObj.strategy === 'object') {
-      entryObj.strategy = Object.assign({}, entryObj.strategy, { scan_depth: 1 });
-    }
-    entryObj.matchPersonaDescription = false;
-    entryObj.matchCharacterDescription = false;
-    entryObj.matchCharacterPersonality = false;
-    entryObj.matchCharacterDepthPrompt = false;
-    entryObj.matchScenario = false;
-    entryObj.matchCreatorNotes = false;
     var oldRec = (entryObj.recursion && typeof entryObj.recursion === 'object') ? entryObj.recursion : {};
     entryObj.recursion = Object.assign({}, oldRec, {
       prevent_outgoing: true,
@@ -3102,7 +3092,7 @@ NZGS_NOTICE_END*/
       return lines.join('\n');
     });
     return [
-      '【微信朋友圈最新动态（共' + list.length + '条，上限保留最近' + WORLDBOOK_MOMENTS_MAX + '条；仅作手机背景参考，严禁在正文无故点名或牵扯未到场角色）】',
+      '【微信朋友圈最新动态（共' + list.length + '条，上限保留最近' + WORLDBOOK_MOMENTS_MAX + '条；包含点赞与全部评论，认识发帖人的角色可在正文中自然提及）】',
       blocks.join('\n\n')
     ].join('\n\n');
   }
@@ -3141,12 +3131,11 @@ NZGS_NOTICE_END*/
             nextObj.content = content;
             nextObj.enabled = true;
             nextObj.disable = false;
-            nextObj.constant = false;
-            nextObj.selective = true;
-            nextObj.key = WORLDBOOK_MOMENTS_KEYS.slice();
-            nextObj.keys = WORLDBOOK_MOMENTS_KEYS.slice();
-            nextObj.strategy = { type: 'selective', keys: WORLDBOOK_MOMENTS_KEYS.slice(), scan_depth: 1 };
-            applyAntiRecursionFlags(nextObj); // 绿灯按需触发 + scanDepth=1 + 全防递归，杜绝小手机刷屏激活正文条目
+            nextObj.constant = true;
+            nextObj.key = [];
+            nextObj.keys = [];
+            nextObj.strategy = { type: 'constant', keys: [] };
+            applyAntiRecursionFlags(nextObj); // 防止蓝灯[小手机朋友圈]递归激活其他世界书条目，避免额外 token 消耗
             kept.push(nextObj);
           }
           return kept;
@@ -3301,11 +3290,10 @@ NZGS_NOTICE_END*/
             mObj.content = momentsContent;
             mObj.enabled = true;
             mObj.disable = false;
-            mObj.constant = false;
-            mObj.selective = true;
-            mObj.key = WORLDBOOK_MOMENTS_KEYS.slice();
-            mObj.keys = WORLDBOOK_MOMENTS_KEYS.slice();
-            mObj.strategy = { type: 'selective', keys: WORLDBOOK_MOMENTS_KEYS.slice(), scan_depth: 1 };
+            mObj.constant = true;
+            mObj.key = [];
+            mObj.keys = [];
+            mObj.strategy = { type: 'constant', keys: [] };
             applyAntiRecursionFlags(mObj);
             kept.push(mObj);
           }
