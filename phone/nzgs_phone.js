@@ -6,8 +6,13 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.36.1";
+  var NZGS_PHONE_VER = "2.37.0";
   /*NZGS_NOTICE_BEGIN
+v2.37.0 更新：
+· **彻底修复切换聊天记录后旧存档私聊 / 总结 / 朋友圈仍残留在世界书并污染新档的 Bug（方案 B · 数据库级单向投影隔离）**：
+  - 全量动态条目（`[小手机近期·*]` / `[小手机聊天总结·*]` / `[小手机朋友圈]`）写入隐藏归属标签 `<!-- nzgs_cid:... -->`（读取与展示时自动剥离），切档与新开存档**严格禁止反向认领旧总结或跨档自动捞总结**；
+  - 参考数据库插件对齐机制：新增 **生成前钩子（`GENERATION_STARTED` / `MESSAGE_SENT`）** + **酒馆助手原生 `eventOn` 双监听** + **1.5s 兜底巡检** + 附加/聊天世界书同步清理，保证发消息前世界书已 100% 对齐当前存档；
+  - **自动兼容已开新档并被污染的存档**：启动或切档时自动识别无真实总结证据的污染 `wbSummaries`，**先安全归档备份**再自动清空并重新投影干净世界书；同时在「微信→总结 / 更多→世界书」新增 **「🧹 清空残留」** 一键按钮与当前隔离档 ID 显示。
 v2.36.1 更新：
 · **恢复小手机与正文的自然联动**（撤销 v2.36.0 对 `[小手机朋友圈]` 改绿灯与 `scanDepth = 1` 限制）：`[小手机朋友圈]` 恢复为**蓝灯常驻**（保留双向防递归，不递归激活其他条目），并还原提示语允许正文自然提及朋友圈动态；保留 `injectPrompts` 的 `should_scan: false, scan: false` 及 **`逆转高三世界书_v28`** 的全部开场白瘦身 / NSFW 门控 / 25 项绿灯 RUBY 优化。
 v2.36.0 更新：
@@ -1207,7 +1212,11 @@ NZGS_NOTICE_END*/
   var WORLDBOOK_RECENT_PREFIX = '[小手机近期·';
   var WORLDBOOK_MOMENTS_TITLE = '[小手机朋友圈]';
   var SUMMARY_BACKUP_KEY = 'nzgs_phone_wb_summaries_backup_v1';
+  var WB_OWNER_CID_KEY = 'nzgs_phone_last_wb_cid_v1';
+  var WB_OWNER_TAG_RE = /\r?\n?<!--\s*nzgs_cid:([^\s>]+)\s*-->\s*$/i;
   var lastSyncedBookName = '';
+  var lastSyncedChatId = '';
+  var lastPollutedHealNotice = '';
   var WORLDBOOK_MOMENTS_MAX = 20;
   var RECENT_WB_MAX_MSGS = 50;
   var MAX_MOMENTS = 50;
@@ -1636,6 +1645,13 @@ NZGS_NOTICE_END*/
           var v = ctx.getCurrentChatId();
           if (v && String(v).trim()) return String(v).trim();
         }
+        var thCidFn = findHostFn('getCurrentChatId');
+        if (thCidFn) {
+          try {
+            var tv = thCidFn();
+            if (tv && String(tv).trim()) return String(tv).trim();
+          } catch (_) {}
+        }
         if (ctx.chatId && String(ctx.chatId).trim()) return String(ctx.chatId).trim();
         if (ctx.chatMetadata && typeof ctx.chatMetadata === 'object') {
           var cmId = ctx.chatMetadata.integrity || ctx.chatMetadata.chat_id_hash;
@@ -1646,6 +1662,15 @@ NZGS_NOTICE_END*/
       if (hm && typeof hm === 'object') {
         var hmId = hm.integrity || hm.chat_id_hash;
         if (hmId && String(hmId).trim()) return String(hmId).trim();
+      }
+      var ch = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : (Array.isArray(hostWin.chat) ? hostWin.chat : null);
+      if (ch && ch.length > 0 && ch[0] && typeof ch[0] === 'object') {
+        var seed = String((ctx && ctx.this_chid !== undefined) ? ctx.this_chid : '') + '|' + String(ch[0].send_date || '') + '|' + String(ch[0].mes || '').slice(0, 64);
+        if (seed.length > 3) {
+          var hash = 0;
+          for (var hi = 0; hi < seed.length; hi++) { hash = ((hash << 5) - hash) + seed.charCodeAt(hi); hash |= 0; }
+          return 'fp_' + Math.abs(hash).toString(36) + '_' + ch.length;
+        }
       }
     } catch (_) {}
     return 'default';
@@ -2429,6 +2454,104 @@ NZGS_NOTICE_END*/
     var s = String(name || '').trim();
     return s === WORLDBOOK_SUMMARY_TITLE || s.indexOf(WORLDBOOK_SUMMARY_PREFIX) === 0;
   }
+  function isAnyPhoneWbEntryName(name) {
+    var s = String(name || '').trim();
+    return isPhoneSummaryEntryName(s) || s.indexOf(WORLDBOOK_RECENT_PREFIX) === 0 || s === WORLDBOOK_MOMENTS_TITLE;
+  }
+  function readLastWbOwnerCid() {
+    if (lastSyncedChatId) return lastSyncedChatId;
+    try {
+      var v = hostWin.localStorage.getItem(WB_OWNER_CID_KEY);
+      if (v && String(v).trim()) { lastSyncedChatId = String(v).trim(); return lastSyncedChatId; }
+    } catch (_) {}
+    return '';
+  }
+  function writeLastWbOwnerCid(cid) {
+    var s = String(cid || currentChatId || 'default').trim();
+    if (!s) return;
+    lastSyncedChatId = s;
+    try { hostWin.localStorage.setItem(WB_OWNER_CID_KEY, s); } catch (_) {}
+  }
+  function extractEntryOwnerCid(text) {
+    var m = String(text || '').match(WB_OWNER_TAG_RE);
+    if (!m || !m[1]) return '';
+    try { return decodeURIComponent(m[1]).trim(); } catch (_) { return String(m[1]).trim(); }
+  }
+  function stripEntryOwnerTag(text) {
+    return String(text || '').replace(WB_OWNER_TAG_RE, '').trim();
+  }
+  function attachEntryOwnerTag(text, cid) {
+    var body = stripEntryOwnerTag(text);
+    if (!body) return '';
+    var owner = String(cid || currentChatId || 'default').trim() || 'default';
+    return body + '\n<!-- nzgs_cid:' + encodeURIComponent(owner) + ' -->';
+  }
+  function hasGenuineSummaryEvidence(st) {
+    if (!st || typeof st !== 'object') return false;
+    if (st.wbSummariesOrigin === 'owned') return true;
+    if (Number(st.lastSummarizedMainFloor || 0) > 0) return true;
+    if (st.compactedDm && typeof st.compactedDm === 'object' && Object.keys(st.compactedDm).some(function (k) { return !!st.compactedDm[k]; })) return true;
+    if (st.groups && typeof st.groups === 'object') {
+      var gks = Object.keys(st.groups);
+      for (var gi = 0; gi < gks.length; gi++) {
+        var g = st.groups[gks[gi]];
+        if (!g) continue;
+        if (g.compactedNote) return true;
+        if (Array.isArray(g.messages) && g.messages.some(function (m) { return m && m.summarized; })) return true;
+      }
+    }
+    if (st.dm && typeof st.dm === 'object') {
+      var dks = Object.keys(st.dm);
+      for (var di = 0; di < dks.length; di++) {
+        var arr = st.dm[dks[di]];
+        if (Array.isArray(arr) && arr.some(function (m) { return m && m.summarized; })) return true;
+      }
+    }
+    return false;
+  }
+  function archiveSummariesToBackupBucket(bucketKey, sumMap) {
+    try {
+      if (!sumMap || typeof sumMap !== 'object') return false;
+      var cleaned = {};
+      Object.keys(sumMap).forEach(function (k) {
+        var v = sumMap[k];
+        var txt = stripEntryOwnerTag((v && typeof v === 'object') ? v.content : v);
+        if (!txt) return;
+        var ks = (v && typeof v === 'object' && Array.isArray(v.keys)) ? v.keys.slice() : [];
+        cleaned[k] = { keys: ks, content: txt };
+      });
+      if (!Object.keys(cleaned).length) return false;
+      var raw = null;
+      try { raw = hostWin.localStorage.getItem(SUMMARY_BACKUP_KEY); } catch (_) {}
+      var store = {};
+      try { store = raw ? JSON.parse(raw) : {}; } catch (_) { store = {}; }
+      if (!store || typeof store !== 'object') store = {};
+      if (!store.byChat || typeof store.byChat !== 'object') store.byChat = {};
+      store.byChat[String(bucketKey)] = { updatedAt: Date.now(), summaries: cleaned };
+      // 保留已有 store.latest，避免清理污染新档时覆盖掉真正旧档的备份
+      hostWin.localStorage.setItem(SUMMARY_BACKUP_KEY, JSON.stringify(store));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  function detectAndPurgePollutedSummaries(st, cid) {
+    if (!st || typeof st !== 'object' || !st.wbSummaries || typeof st.wbSummaries !== 'object') {
+      return { healed: false, purgedCount: 0 };
+    }
+    var keys = Object.keys(st.wbSummaries);
+    if (!keys.length) return { healed: false, purgedCount: 0 };
+    if (hasGenuineSummaryEvidence(st)) {
+      st.wbSummariesOrigin = 'owned';
+      return { healed: false, purgedCount: 0 };
+    }
+    archiveSummariesToBackupBucket('healed_archive_' + String(cid || currentChatId || 'default'), st.wbSummaries);
+    st.wbSummaries = {};
+    st.wbSummariesUserCleared = true;
+    st.wbSummariesOrigin = 'healed';
+    st.wbSummariesHealedAt = Date.now();
+    return { healed: true, purgedCount: keys.length };
+  }
   function getThreadSummaryMeta(tType, tId) {
     if (tType === 'group') {
       var g = (chatState.groups && chatState.groups[tId]) || null;
@@ -2735,10 +2858,11 @@ NZGS_NOTICE_END*/
     if (recoveredCount > 0) {
       chatState.wbSummariesSynced = true;
       chatState.wbSummariesUserCleared = false;
+      chatState.wbSummariesOrigin = 'owned';
       saveSummaryBackupToLocal(currentChatId, chatState.wbSummaries);
       try { await DBAdapter.saveChatState(currentChatId, chatState); } catch (_) {}
       if (writeToTarget && tgt) {
-        await syncAllPhoneWorldbookEntries({ skipAutoRescue: true, targetBookOverride: tgt });
+        await syncAllPhoneWorldbookEntries({ skipAutoRescue: true, skipLegacyAdopt: true, targetBookOverride: tgt });
       }
     }
     return { recoveredCount: recoveredCount, sources: sources, targetBook: tgt, foundFromOlderWb: foundFromOlderWb };
@@ -2763,17 +2887,23 @@ NZGS_NOTICE_END*/
         if (!Array.isArray(raw)) continue;
         raw.forEach(function (e, idx) {
           var nm = wbEntryName(e);
+          var rawEntryContent = String(e.content || '');
+          var isSum = isPhoneSummaryEntryName(nm);
+          var isRec = nm.indexOf(WORLDBOOK_RECENT_PREFIX) === 0;
+          var isMom = nm === WORLDBOOK_MOMENTS_TITLE;
+          var ownerCid = (isSum || isRec || isMom) ? extractEntryOwnerCid(rawEntryContent) : '';
           var item = {
             book: bName,
             uid: String(e.uid !== undefined ? e.uid : (bName + '_' + idx)),
             name: nm,
-            content: String(e.content || ''),
+            content: (isSum || isRec || isMom) ? stripEntryOwnerTag(rawEntryContent) : rawEntryContent,
+            ownerCid: ownerCid,
             enabled: wbEntryEnabled(e),
             constant: wbEntryConstant(e),
             keys: wbEntryKeys(e),
-            isSummary: isPhoneSummaryEntryName(nm),
-            isRecentPhone: nm.indexOf(WORLDBOOK_RECENT_PREFIX) === 0,
-            isMomentsPhone: nm === WORLDBOOK_MOMENTS_TITLE
+            isSummary: isSum,
+            isRecentPhone: isRec,
+            isMomentsPhone: isMom
           };
           allEntries.push(item);
           if (item.isSummary) summaryEntries.push(item);
@@ -2815,7 +2945,7 @@ NZGS_NOTICE_END*/
   }
 
   function splitSummaryBlocks(text) {
-    var raw = String(text || '').trim();
+    var raw = stripEntryOwnerTag(text);
     if (!raw) return [];
     return raw.split(/\r?\n\s*---\s*\r?\n/).map(function (b) { return b.trim(); }).filter(Boolean);
   }
@@ -2888,9 +3018,15 @@ NZGS_NOTICE_END*/
           return arr;
         }
       } else {
-        var wbPrev = found ? String(found.content || '').trim() : '';
+        var foundOwner = found ? extractEntryOwnerCid(found.content) : '';
+        var lastOwner = readLastWbOwnerCid();
+        var isForeignWbEntry = !!found && (
+          (foundOwner && foundOwner !== currentChatId) ||
+          (!foundOwner && lastOwner && lastOwner !== currentChatId)
+        );
+        var wbPrev = (found && !isForeignWbEntry) ? stripEntryOwnerTag(found.content) : '';
         var cacheObj = (chatState.wbSummaries && chatState.wbSummaries[targetTitle]) || null;
-        var cachePrev = cacheObj ? String((typeof cacheObj === 'object' ? cacheObj.content : cacheObj) || '').trim() : '';
+        var cachePrev = cacheObj ? stripEntryOwnerTag(typeof cacheObj === 'object' ? cacheObj.content : cacheObj) : '';
         var mergedSum = mergeSummaryBlocksAppendOnly(wbPrev, cachePrev, function (phaseNo) {
           var tRange = rec.storyTimeRange ? (rec.storyTimeRange + ' · ') : '';
           return '【第' + phaseNo + '期 · ' + (rec.isAuto ? '自动' : '手动') + '详细总结 · ' + meta.label + ' · ' + tRange + rec.phoneFloorRange + ' / ' + rec.mainFloorRange + ' · ' + rec.count + '条】\n' + rec.content;
@@ -2898,12 +3034,12 @@ NZGS_NOTICE_END*/
         nextContent = mergedSum.content;
       }
       var useKeys = targetKeys.length ? targetKeys : (found ? wbEntryKeys(found) : []);
-      savedFinalContent = nextContent;
+      savedFinalContent = stripEntryOwnerTag(nextContent);
       savedFinalKeys = useKeys.slice();
       var nextObj = found ? found : {};
       nextObj.name = targetTitle;
       nextObj.comment = targetTitle;
-      nextObj.content = nextContent;
+      nextObj.content = attachEntryOwnerTag(savedFinalContent, currentChatId);
       nextObj.enabled = true;
       nextObj.disable = false;
       nextObj.constant = false; // 按人物总结统一为绿灯（按角色名触发）
@@ -2922,10 +3058,12 @@ NZGS_NOTICE_END*/
     } else if (savedFinalContent) {
       chatState.wbSummaries[targetTitle] = { keys: savedFinalKeys.slice(), content: savedFinalContent };
       chatState.wbSummariesUserCleared = false;
+      chatState.wbSummariesOrigin = 'owned';
       saveSummaryBackupToLocal(currentChatId, chatState.wbSummaries);
     }
     chatState.wbSummariesSynced = true;
     lastSyncedBookName = bookName;
+    writeLastWbOwnerCid(currentChatId);
 
     await persistWbImmediate(bookName);
     try { await DBAdapter.saveChatState(currentChatId, chatState); } catch (_) {}
@@ -3044,7 +3182,7 @@ NZGS_NOTICE_END*/
             var nextObj = old ? Object.assign({}, old) : {};
             nextObj.name = title;
             nextObj.comment = title;
-            nextObj.content = spec.content;
+            nextObj.content = attachEntryOwnerTag(spec.content, currentChatId);
             nextObj.enabled = true;
             nextObj.disable = false;
             nextObj.constant = false;
@@ -3057,6 +3195,7 @@ NZGS_NOTICE_END*/
           return kept;
         }, { render: 'immediate' });
         lastSyncedBookName = bookName;
+        writeLastWbOwnerCid(currentChatId);
         await persistWbImmediate(bookName);
         await loadBoundWorldbook();
         recentWbSyncStatus = totalSynced
@@ -3128,7 +3267,7 @@ NZGS_NOTICE_END*/
             var nextObj = oldEntry ? Object.assign({}, oldEntry) : {};
             nextObj.name = WORLDBOOK_MOMENTS_TITLE;
             nextObj.comment = WORLDBOOK_MOMENTS_TITLE;
-            nextObj.content = content;
+            nextObj.content = attachEntryOwnerTag(content, currentChatId);
             nextObj.enabled = true;
             nextObj.disable = false;
             nextObj.constant = true;
@@ -3141,6 +3280,7 @@ NZGS_NOTICE_END*/
           return kept;
         }, { render: 'immediate' });
         lastSyncedBookName = bookName;
+        writeLastWbOwnerCid(currentChatId);
         await persistWbImmediate(bookName);
         await loadBoundWorldbook();
       } while (momentsWbSyncDirty);
@@ -3164,7 +3304,7 @@ NZGS_NOTICE_END*/
     return false;
   }
 
-  // 原子级全量对齐当前聊天存档的小手机世界书条目（新开聊天自动清空，切回旧档/升级世界书自动迁移找回）
+  // 参考数据库单向投影：世界书严格只作为当前存档 chatState 的实时投影，严禁把旧存档残留反向认领进新档！
   async function syncAllPhoneWorldbookEntries(opts) {
     var options = opts || {};
     var updWb = findHostFn('updateWorldbookWith');
@@ -3174,25 +3314,24 @@ NZGS_NOTICE_END*/
       return { queued: true };
     }
     allWbSyncBusy = true;
-    var summaryCnt = 0, recentCnt = 0, momentsCnt = 0;
+    var summaryCnt = 0, recentCnt = 0, momentsCnt = 0, cleanedOtherBooks = 0;
     try {
       do {
         allWbSyncDirty = false;
         var resolved = await resolveActivePhoneWorldbook();
         var bookName = String(options.targetBookOverride || resolved.targetBook || '').trim();
         if (!bookName) return { ok: false, skipped: true };
+        var isChatSwitch = options.reason === 'chat_switch';
+        var prevWbOwner = readLastWbOwnerCid();
         var desiredRecent = buildDesiredRecentWbEntries();
         var recentTitles = Object.keys(desiredRecent);
         var momentsContent = buildMomentsWorldbookContent();
-        var ctx = getSTContext();
-        var isOpeningOnly = !!(ctx && Array.isArray(ctx.chat) && ctx.chat.length <= 1);
-        var isActiveChat = !isOpeningOnly || hasAnyPhoneActivity(chatState);
-        var canAdoptLegacy = !chatState.wbSummariesSynced && isActiveChat;
         var adoptedLegacy = false;
 
-        // 升级切换世界书或活跃档总结丢失时，自动从旧版世界书与本机同档备份抢救
-        if (!options.skipAutoRescue && isActiveChat && !chatState.wbSummariesUserCleared &&
-            (options.migratedFromBook || Object.keys(chatState.wbSummaries || {}).length === 0)) {
+        // 仅在【同一存档】升级/切换世界书版本时自动抢救旧书总结；切档与新开存档严禁跨档捞总结！
+        if (!options.skipAutoRescue && !isChatSwitch && options.migratedFromBook &&
+            lastSyncedChatId === currentChatId && !chatState.wbSummariesUserCleared &&
+            Object.keys(chatState.wbSummaries || {}).length === 0) {
           try {
             await recoverSummariesFromOlderWorldbooks(bookName, {
               fromBook: options.migratedFromBook || '',
@@ -3217,18 +3356,24 @@ NZGS_NOTICE_END*/
             else kept.push(e);
           }
           if (!chatState.wbSummaries || typeof chatState.wbSummaries !== 'object') chatState.wbSummaries = {};
-          if (isActiveChat && !chatState.wbSummariesUserCleared && oldPhoneSummaries.length) {
-            var hasCurSums = Object.keys(chatState.wbSummaries).length > 0;
+          // 严格归属校验：只有显式属于本档 nzgs_cid，或同档旧版无标签且本档确有真实总结证据时才允许迁移
+          if (!options.skipLegacyAdopt && !isChatSwitch && !chatState.wbSummariesUserCleared && oldPhoneSummaries.length) {
+            var hasOwnEvidence = hasGenuineSummaryEvidence(chatState);
+            var sameLegacyOwner = (!prevWbOwner || prevWbOwner === currentChatId);
             oldPhoneSummaries.forEach(function (oe) {
               var onm = wbEntryName(oe);
-              var otxt = String(oe.content || '').trim();
-              if (!onm || !otxt) return;
-              // 保留旧版蓝色[小手机聊天总结]仅在首次迁移或当前无任何总结时，避免新档/已切分档残留
-              var isPerChar = onm.indexOf(WORLDBOOK_SUMMARY_PREFIX) === 0;
-              if (isPerChar || canAdoptLegacy || !hasCurSums) {
-                var tmp = {};
-                tmp[onm] = { keys: wbEntryKeys(oe), content: otxt };
-                if (mergeSummaryMapIntoState(tmp) > 0) adoptedLegacy = true;
+              var rawTxt = String(oe.content || '');
+              var ownerCid = extractEntryOwnerCid(rawTxt);
+              var cleanTxt = stripEntryOwnerTag(rawTxt);
+              if (!onm || !cleanTxt) return;
+              var canAdoptThis = (ownerCid && ownerCid === currentChatId) ||
+                (!ownerCid && hasOwnEvidence && sameLegacyOwner);
+              if (!canAdoptThis) return;
+              var tmp = {};
+              tmp[onm] = { keys: wbEntryKeys(oe), content: cleanTxt };
+              if (mergeSummaryMapIntoState(tmp) > 0) {
+                adoptedLegacy = true;
+                chatState.wbSummariesOrigin = 'owned';
               }
             });
           }
@@ -3241,7 +3386,7 @@ NZGS_NOTICE_END*/
           summaryCnt = 0;
           sumTitles.forEach(function (title) {
             var spec = sumMap[title];
-            var sTxt = spec && typeof spec === 'object' ? String(spec.content || '').trim() : String(spec || '').trim();
+            var sTxt = stripEntryOwnerTag(spec && typeof spec === 'object' ? spec.content : spec);
             if (!sTxt) return;
             var sKeys = (spec && Array.isArray(spec.keys)) ? spec.keys.slice() : [];
             if (!sKeys.length && title.indexOf(WORLDBOOK_SUMMARY_PREFIX) === 0) {
@@ -3252,7 +3397,7 @@ NZGS_NOTICE_END*/
             var sObj = oldS ? Object.assign({}, oldS) : {};
             sObj.name = title;
             sObj.comment = title;
-            sObj.content = sTxt;
+            sObj.content = attachEntryOwnerTag(sTxt, currentChatId);
             sObj.enabled = true;
             sObj.disable = false;
             sObj.constant = false;
@@ -3271,7 +3416,7 @@ NZGS_NOTICE_END*/
             var rObj = oldR ? Object.assign({}, oldR) : {};
             rObj.name = rTitle;
             rObj.comment = rTitle;
-            rObj.content = rSpec.content;
+            rObj.content = attachEntryOwnerTag(rSpec.content, currentChatId);
             rObj.enabled = true;
             rObj.disable = false;
             rObj.constant = false;
@@ -3287,7 +3432,7 @@ NZGS_NOTICE_END*/
             var mObj = oldMoments ? Object.assign({}, oldMoments) : {};
             mObj.name = WORLDBOOK_MOMENTS_TITLE;
             mObj.comment = WORLDBOOK_MOMENTS_TITLE;
-            mObj.content = momentsContent;
+            mObj.content = attachEntryOwnerTag(momentsContent, currentChatId);
             mObj.enabled = true;
             mObj.disable = false;
             mObj.constant = true;
@@ -3300,7 +3445,30 @@ NZGS_NOTICE_END*/
           return kept;
         }, { render: 'immediate' });
 
+        // 同步清理当前角色其他绑定世界书（如附加书/聊天书）中误残留的小手机条目，防止双书串台
+        var allBoundBooks = Array.isArray(resolved.books) ? resolved.books : [];
+        for (var bi = 0; bi < allBoundBooks.length; bi++) {
+          var otherBook = allBoundBooks[bi];
+          if (!otherBook || otherBook === bookName) continue;
+          var removedHere = 0;
+          try {
+            await updWb(otherBook, function (entries) {
+              var arr = Array.isArray(entries) ? entries : [];
+              var nextArr = arr.filter(function (e) {
+                if (isAnyPhoneWbEntryName(wbEntryName(e))) { removedHere++; return false; }
+                return true;
+              });
+              return removedHere > 0 ? nextArr : arr;
+            }, { render: 'immediate' });
+            if (removedHere > 0) {
+              cleanedOtherBooks += removedHere;
+              await persistWbImmediate(otherBook);
+            }
+          } catch (_) {}
+        }
+
         lastSyncedBookName = bookName;
+        writeLastWbOwnerCid(currentChatId);
         await persistWbImmediate(bookName);
         if (summaryCnt > 0) saveSummaryBackupToLocal(currentChatId, chatState.wbSummaries);
         await loadBoundWorldbook();
@@ -3311,16 +3479,31 @@ NZGS_NOTICE_END*/
           try { await DBAdapter.saveChatState(currentChatId, chatState); } catch (_) {}
         }
         recentWbSyncStatus = (summaryCnt || recentCnt || momentsCnt)
-          ? ('已同步至《' + bookName + '》：总结' + summaryCnt + ' / 近期' + recentCnt + ' / 朋友圈' + momentsCnt)
-          : ('已清空《' + bookName + '》旧存档小手机条目（当前为新聊天记录）');
+          ? ('已按存档隔离同步至《' + bookName + '》：总结' + summaryCnt + ' / 近期' + recentCnt + ' / 朋友圈' + momentsCnt + (cleanedOtherBooks ? ('（已清附加书残留' + cleanedOtherBooks + '）') : ''))
+          : ('已清空《' + bookName + '》旧存档小手机条目（当前存档干净无冲突）');
       } while (allWbSyncDirty);
-      return { ok: true, summaries: summaryCnt, recent: recentCnt, moments: momentsCnt, bookName: lastSyncedBookName };
+      return { ok: true, summaries: summaryCnt, recent: recentCnt, moments: momentsCnt, cleanedOtherBooks: cleanedOtherBooks, bookName: lastSyncedBookName, chatId: currentChatId };
     } catch (err) {
       recentWbSyncStatus = '世界书全量同步失败: ' + (err && err.message ? err.message : String(err));
       return { ok: false, error: err && err.message ? err.message : String(err) };
     } finally {
       allWbSyncBusy = false;
     }
+  }
+
+  async function purgeCurrentSavePhoneWorldbook() {
+    var hadSums = Object.keys(chatState.wbSummaries || {}).length;
+    if (hadSums > 0) archiveSummariesToBackupBucket('manual_purge_' + currentChatId, chatState.wbSummaries);
+    chatState.wbSummaries = {};
+    chatState.wbSummariesUserCleared = true;
+    chatState.wbSummariesOrigin = 'cleared';
+    await DBAdapter.saveChatState(currentChatId, chatState);
+    var res = await syncAllPhoneWorldbookEntries({ reason: 'chat_switch', skipAutoRescue: true, skipLegacyAdopt: true });
+    summaryStatusText = hadSums
+      ? ('已清空本档 ' + hadSums + ' 条残留总结（已安全备份）并按当前存档重新投影世界书！')
+      : ('已清空世界书旧存档残留并按当前存档重新投影！');
+    recentWbSyncStatus = summaryStatusText;
+    return { ok: !!(res && res.ok), purgedSummaries: hadSums, sync: res };
   }
 
   async function getWorldbookContextForChat(targetNames, userMsgText, forceRefresh) {
@@ -3492,6 +3675,8 @@ NZGS_NOTICE_END*/
     }
     base.wbSummariesSynced = !!raw.wbSummariesSynced || Object.keys(base.wbSummaries).length > 0;
     base.wbSummariesUserCleared = !!raw.wbSummariesUserCleared;
+    base.wbSummariesOrigin = raw.wbSummariesOrigin ? String(raw.wbSummariesOrigin) : '';
+    base.wbSummariesHealedAt = Number(raw.wbSummariesHealedAt || 0);
     base.memos = Array.isArray(raw.memos) ? raw.memos.filter(function (x) { return x && typeof x === 'object' && String(x.text || '').trim(); }).slice(0, 60).map(function (x) {
       return {
         id: String(x.id || ('memo_' + Math.random().toString(36).slice(2, 8))),
@@ -4201,6 +4386,7 @@ NZGS_NOTICE_END*/
     loadChatState: async function (cid) {
       var id = String(cid || getCurrentChatId() || 'default');
       currentChatId = id;
+      chatState = defaultChatState(id);
       var best = null;
       var hasChatVar = false;
       var getVars = findHostFn('getVariables');
@@ -4214,9 +4400,8 @@ NZGS_NOTICE_END*/
           }
         } catch (_) {}
       }
-      var ctx = getSTContext();
-      var isFreshDefault = (id === 'default' && !hasChatVar && ctx && Array.isArray(ctx.chat) && ctx.chat.length <= 1);
-      if (!isFreshDefault) {
+      var allowSharedFallback = (id !== 'default' || hasChatVar);
+      if (allowSharedFallback) {
         try {
           var idbData = await idbGet('chat_states', id);
           if (idbData && (!best || Number(idbData.updatedAt || 0) > Number(best.updatedAt || 0))) best = idbData;
@@ -4230,6 +4415,11 @@ NZGS_NOTICE_END*/
         } catch (_) {}
       }
       chatState = normalizeChatState(best, id);
+      var healRes = detectAndPurgePollutedSummaries(chatState, id);
+      if (healRes.healed) {
+        lastPollutedHealNotice = '已自动清理 ' + healRes.purgedCount + ' 条旧存档残留总结（原存档数据已安全备份）';
+        try { await DBAdapter.saveChatState(id, chatState); } catch (_) {}
+      }
       return chatState;
     },
     saveChatState: async function (cid, stateObj) {
@@ -6707,6 +6897,19 @@ NZGS_NOTICE_END*/
     return await runProactiveDirector(sensor, !!forceNow);
   }
 
+  async function ensureChatWorldbookAligned(triggerSource) {
+    if (destroyed) return { ok: false, skipped: true };
+    var liveCid = getCurrentChatId();
+    if (liveCid && liveCid !== currentChatId) {
+      return await handleChatSessionSwitch(liveCid);
+    }
+    var lastOwner = readLastWbOwnerCid();
+    if (lastSyncedBookName && lastOwner && lastOwner !== currentChatId) {
+      return await syncAllPhoneWorldbookEntries({ reason: 'chat_switch', skipAutoRescue: true, skipLegacyAdopt: true });
+    }
+    return { ok: true, aligned: true, source: triggerSource || 'check', chatId: currentChatId };
+  }
+
   async function handleChatSessionSwitch(nextCid) {
     var targetId = String(nextCid || getCurrentChatId() || 'default');
     if (chatSwitchBusy) {
@@ -6735,7 +6938,13 @@ NZGS_NOTICE_END*/
 
         await DBAdapter.loadChatState(activeCid);
         syncCommsToStoryPrompt(true);
-        await syncAllPhoneWorldbookEntries();
+        await syncAllPhoneWorldbookEntries({ reason: 'chat_switch', skipAutoRescue: true, skipLegacyAdopt: true });
+        if (lastPollutedHealNotice) {
+          summaryStatusText = lastPollutedHealNotice;
+          recentWbSyncStatus = lastPollutedHealNotice;
+          try { showPhoneToast('🧹 已自动清理旧存档残留', lastPollutedHealNotice, null); } catch (_) {}
+          lastPollutedHealNotice = '';
+        }
         try { if (typeof syncFromMvu === 'function') syncFromMvu(true); } catch (_) {}
         if (phoneSettings.memoryCompatMode === 'baibaibook') {
           try { readBaiBaiBookData(100); } catch (_) {}
@@ -6768,8 +6977,12 @@ NZGS_NOTICE_END*/
       try {
         chatSwitchDebounceTimer = hostWin.setTimeout(function () {
           if (!destroyed) handleChatSessionSwitch(getCurrentChatId()).catch(function () {});
-        }, 250);
+        }, 60);
       } catch (_) {}
+    };
+    var onBeforeGenerate = function () {
+      if (destroyed) return;
+      ensureChatWorldbookAligned('pre_gen').catch(function () {});
     };
     try {
       var ctx = getSTContext();
@@ -6781,11 +6994,18 @@ NZGS_NOTICE_END*/
           try { es.on(nm, scheduleCheck); } catch (_) {}
         });
         var chatEvNames = [];
-        [et.CHAT_CHANGED, et.CHAT_LOADED, 'chat_id_changed'].forEach(function (ev) {
+        [et.CHAT_CHANGED, et.CHAT_LOADED, 'chat_id_changed', 'chatLoaded'].forEach(function (ev) {
           if (typeof ev === 'string' && ev && chatEvNames.indexOf(ev) === -1) chatEvNames.push(ev);
         });
         chatEvNames.forEach(function (nm) {
           try { es.on(nm, scheduleChatSwitch); } catch (_) {}
+        });
+        var preGenEvNames = [];
+        [et.GENERATION_STARTED, et.MESSAGE_SENT, et.USER_MESSAGE_RENDERED, 'generation_started', 'message_sent'].forEach(function (ev) {
+          if (typeof ev === 'string' && ev && preGenEvNames.indexOf(ev) === -1) preGenEvNames.push(ev);
+        });
+        preGenEvNames.forEach(function (nm) {
+          try { es.on(nm, onBeforeGenerate); } catch (_) {}
         });
         var wbEvNames = [];
         [et.WORLDINFO_SETTINGS_UPDATED, et.CHARACTER_EDITED, 'worldinfo_settings_updated'].forEach(function (ev) {
@@ -6819,19 +7039,49 @@ NZGS_NOTICE_END*/
             chatEvNames.forEach(function (nm) {
               try { if (typeof es.removeListener === 'function') es.removeListener(nm, scheduleChatSwitch); } catch (_) {}
             });
+            preGenEvNames.forEach(function (nm) {
+              try { if (typeof es.removeListener === 'function') es.removeListener(nm, onBeforeGenerate); } catch (_) {}
+            });
             wbEvNames.forEach(function (nm) {
               try { if (typeof es.removeListener === 'function') es.removeListener(nm, checkWorldbookSwitch); } catch (_) {}
             });
           });
         }
       }
-      // 轻量化兜底轮询：同时检测聊天记录切换、世界书版本切换与楼层推进
+      // 双保险：同时绑定酒馆助手原生 eventOn，防止部分酒馆版本 eventSource 未触发
+      var thEventOn = findHostFn('eventOn');
+      if (thEventOn) {
+        var thEvStops = [];
+        ['chat_id_changed', 'chatLoaded'].forEach(function (evName) {
+          try {
+            var stop = thEventOn(evName, scheduleChatSwitch);
+            if (stop && typeof stop.stop === 'function') thEvStops.push(stop);
+          } catch (_) {}
+        });
+        ['generation_started', 'message_sent'].forEach(function (evName) {
+          try {
+            var stop = thEventOn(evName, onBeforeGenerate);
+            if (stop && typeof stop.stop === 'function') thEvStops.push(stop);
+          } catch (_) {}
+        });
+        if (Array.isArray(unbinders) && thEvStops.length) {
+          unbinders.push(function () {
+            thEvStops.forEach(function (st) { try { st.stop(); } catch (_) {} });
+          });
+        }
+      }
+      // 数据库级 1.5s 兜底轮询：实时校验 chatId 与世界书归属标签，杜绝旧档串台
       var wbPollBusy = false;
       proactivePollTimer = hostWin.setInterval(function () {
         if (destroyed) return;
         var liveCid = getCurrentChatId();
         if (liveCid && liveCid !== currentChatId) {
           handleChatSessionSwitch(liveCid).catch(function () {});
+          return;
+        }
+        var lastOwner = readLastWbOwnerCid();
+        if (lastSyncedBookName && lastOwner && lastOwner !== currentChatId && !allWbSyncBusy) {
+          syncAllPhoneWorldbookEntries({ reason: 'chat_switch', skipAutoRescue: true, skipLegacyAdopt: true }).catch(function () {});
           return;
         }
         if (!wbPollBusy && !allWbSyncBusy && lastSyncedBookName) {
@@ -6852,7 +7102,7 @@ NZGS_NOTICE_END*/
         var fl = getMainFloor();
         var seen = (chatState.proactive && typeof chatState.proactive.lastSeenFloor === 'number') ? chatState.proactive.lastSeenFloor : -1;
         if (fl > seen) scheduleCheck(fl);
-      }, 4000);
+      }, 1500);
       if (Array.isArray(unbinders)) unbinders.push(cleanupProactiveUi);
     } catch (_) {}
   }
@@ -7155,8 +7405,9 @@ NZGS_NOTICE_END*/
         var prevSumText = prevCacheObj ? String((typeof prevCacheObj === 'object' ? prevCacheObj.content : prevCacheObj) || '').trim() : '';
         if (!prevSumText && wbCache && Array.isArray(wbCache.summaryEntries)) {
           for (var psi = 0; psi < wbCache.summaryEntries.length; psi++) {
-            if (wbCache.summaryEntries[psi] && wbCache.summaryEntries[psi].name === meta.title) {
-              prevSumText = String(wbCache.summaryEntries[psi].content || '').trim();
+            var seCand = wbCache.summaryEntries[psi];
+            if (seCand && seCand.name === meta.title && (!seCand.ownerCid || seCand.ownerCid === currentChatId) && (seCand.ownerCid === currentChatId || hasGenuineSummaryEvidence(chatState))) {
+              prevSumText = stripEntryOwnerTag(seCand.content);
               break;
             }
           }
@@ -7730,6 +7981,7 @@ NZGS_NOTICE_END*/
         '<div class="nzwx-sum-card-head" style="flex-wrap:wrap;gap:4px;">' +
           '<span>📖 ' + esc(wbBookLabel) + ' · 共 ' + sumEntries.length + ' 条按人物绿灯总结</span>' +
           '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+            '<button type="button" class="nzwx-mini-btn" data-wb-purge-phone="1" title="清空当前存档里被旧档污染的总结并重新按本档投影（会自动备份）" style="color:#fda4af;">🧹 清空残留</button>' +
             '<button type="button" class="nzwx-mini-btn" data-wb-recover-old="1">📥 找回旧世界书总结</button>' +
             '<button type="button" class="nzwx-mini-btn" data-wb-resync-phone="1">🔄 同步至世界书</button>' +
             '<button type="button" class="nzwx-mini-btn" data-wb-sum-refresh="1">刷新</button>' +
@@ -7779,12 +8031,13 @@ NZGS_NOTICE_END*/
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">' +
           '<div style="font-weight:900;font-size:13px;">📖 绑定世界书显示</div>' +
           '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+            '<button type="button" class="nzwx-mini-btn" data-wb-purge-phone="1" title="清空当前存档里被旧档污染的总结并重新按本档投影（会自动备份）" style="color:#fda4af;">🧹 清空残留</button>' +
             '<button type="button" class="nzwx-mini-btn" data-wb-recover-old="1" title="从旧版逆转高三世界书或本机备份自动找回聊天总结">📥 找回旧总结</button>' +
             '<button type="button" class="nzwx-mini-btn" data-wb-resync-phone="1" title="按当前存档对齐或清空小手机世界书条目">🧹 同步本档</button>' +
             '<button type="button" class="nzwx-mini-btn" data-wb-refresh="1">' + (wbLoading ? '读取中...' : '🔄 刷新') + '</button>' +
           '</div>' +
         '</div>' +
-        '<div style="font-size:11px;color:rgba(246,239,245,0.72);margin-bottom:6px;">主世界书：<b>' + esc(wbCache.primaryBook || '未绑定') + '</b> · 共 ' + total + ' 条（启用 ' + enabledCnt + '）</div>' +
+        '<div style="font-size:11px;color:rgba(246,239,245,0.72);margin-bottom:6px;">主世界书：<b>' + esc(wbCache.primaryBook || '未绑定') + '</b> · 共 ' + total + ' 条（启用 ' + enabledCnt + '） · 隔离档：<code style="font-size:10px;color:#93c5fd;">' + esc(String(currentChatId || 'default').slice(0, 18)) + '</code></div>' +
         (recentWbSyncStatus ? '<div class="nzwx-sum-note" style="margin-bottom:6px;">' + esc(recentWbSyncStatus) + '</div>' : '') +
         '<div class="nzpreset-badge" style="margin-bottom:6px;">🟢 按人物总结绿灯条目：' + sumEntriesWb.length + ' 条 · 🌸 朋友圈 ' + (hasMomWb ? '蓝灯·防递归已开启' : '待生成') + '</div>' +
         '<div style="font-size:11px;color:#6ee7b7;font-weight:700;">✓ 角色人设已 100% 强制读取绑定世界书完整条目（含 NSFW 与 v2/娘化覆写，0截断、无内置简陋人设）</div>' +
@@ -9146,6 +9399,15 @@ NZGS_NOTICE_END*/
     });
 
     // 世界书面板筛选/搜索/展开
+    root.querySelectorAll('[data-wb-purge-phone]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await purgeCurrentSavePhoneWorldbook();
+        if (r && r.ok) {
+          try { showPhoneToast('🧹 残留清理完成', summaryStatusText, null); } catch (_) {}
+        }
+        renderModal();
+      });
+    });
     root.querySelectorAll('[data-wb-resync-phone]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var r = await syncAllPhoneWorldbookEntries();
@@ -10335,7 +10597,8 @@ NZGS_NOTICE_END*/
         _markReady();
         bindProactiveEvents();
         syncCommsToStoryPrompt(true);
-        syncAllPhoneWorldbookEntries().catch(function () {});
+        syncAllPhoneWorldbookEntries({ reason: 'boot_align', skipAutoRescue: true }).catch(function () {});
+        if (lastPollutedHealNotice) { try { showPhoneToast('🧹 已自动清理旧存档残留', lastPollutedHealNotice, null); } catch (_) {} lastPollutedHealNotice = ''; }
         updateFabStatus();
         if (isPhoneOpen && !isTypingInput) renderModal();
       }).catch(function () {});
@@ -10373,6 +10636,10 @@ NZGS_NOTICE_END*/
     stickers: DANIYA_STICKERS,
     renderTextWithStickers: renderTextWithStickers,
     syncAllWorldbook: syncAllPhoneWorldbookEntries,
+    purgeCurrentSave: purgeCurrentSavePhoneWorldbook,
+    ensureChatWbAligned: ensureChatWorldbookAligned,
+    detectPolluted: detectAndPurgePollutedSummaries,
+    extractOwnerCid: extractEntryOwnerCid,
     onChatChanged: handleChatSessionSwitch,
     queueUserMessage: queueUserMessage,
     confirmChatBurst: confirmChatBurst,
