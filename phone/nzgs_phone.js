@@ -6,8 +6,11 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.38.1";
+  var NZGS_PHONE_VER = "2.38.2";
   /*NZGS_NOTICE_BEGIN
+v2.38.2 更新：
+· **绫乃【纯黑柔美花嫁】9 张高清 WebP 立绘全量接入（四通道 CDN 直连）**：
+  - 全量替换/补齐 `ayano_sfw / lingerie / climax / chest / mouth / nipple / pussy / anal / urethra.webp` 至桌面状态栏、旧版手机状态栏、悬浮小手机及 **25 角色高潮插图正则**（含独立导出 JSON）。
 v2.38.1 更新：
 · **开局 15 与绫乃七日终旅细节精修（适配 `逆转高三世界书_v31`）**：
   - 开局 15 改为 **江城大学后门小吃街重逢**（`17:40 · 放学黄昏`），绫乃换装为现代学院风衣 + 米白开衫 + 白衬衫 + 深灰百褶裙（移除旧异世界长摆大衣描述）；
@@ -416,7 +419,7 @@ NZGS_NOTICE_END*/
     '纪晚栀': {"sfw":"ji_wanzhi_sfw.webp","nsfw":"ji_wanzhi_lingerie.webp","climax":"ji_wanzhi_climax.webp","parts":{"胸":"ji_wanzhi_chest.webp","口":"ji_wanzhi_mouth.webp","乳头":"ji_wanzhi_nipple.webp","小穴":"ji_wanzhi_pussy.webp","菊穴":"ji_wanzhi_anal.webp","尿道":"ji_wanzhi_urethra.webp"}},
     '秦烈薇': {"sfw":"qin_liewei_sfw.webp","nsfw":"qin_liewei_lingerie.webp","climax":"qin_liewei_climax.webp","parts":{"胸":"qin_liewei_chest.webp","口":"qin_liewei_mouth.webp","乳头":"qin_liewei_nipple.webp","小穴":"qin_liewei_pussy.webp","菊穴":"qin_liewei_anal.webp","尿道":"qin_liewei_urethra.webp"}},
     '黎初桃': {"sfw":"li_chutao_sfw.webp","nsfw":"li_chutao_lingerie.webp","climax":"li_chutao_climax.webp","parts":{"胸":"li_chutao_chest.webp","口":"li_chutao_mouth.webp","乳头":"li_chutao_nipple.webp","小穴":"li_chutao_pussy.webp","菊穴":"li_chutao_anal.webp","尿道":"li_chutao_urethra.webp"}},
-    '绫乃': {"sfw":"ayano_sfw.webp","nsfw":"ayano_sfw.webp","climax":"ayano_sfw.webp","parts":{"胸":"ayano_sfw.webp","口":"ayano_sfw.webp","乳头":"ayano_sfw.webp","小穴":"ayano_sfw.webp","菊穴":"ayano_sfw.webp","尿道":"ayano_sfw.webp"}},
+    '绫乃': {"sfw":"ayano_sfw.webp","nsfw":"ayano_lingerie.webp","climax":"ayano_climax.webp","parts":{"胸":"ayano_chest.webp","口":"ayano_mouth.webp","乳头":"ayano_nipple.webp","小穴":"ayano_pussy.webp","菊穴":"ayano_anal.webp","尿道":"ayano_urethra.webp"}},
   };
 
   function resolveImgUrls(fileOrUrl) {
