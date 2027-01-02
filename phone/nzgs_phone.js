@@ -6,8 +6,13 @@
 /* === NZGS_LIVE_UPDATER_HEAD_START === */
 (function (rootWin) {
   'use strict';
-  var NZGS_PHONE_VER = "2.38.3";
+  var NZGS_PHONE_VER = "2.38.4";
   /*NZGS_NOTICE_BEGIN
+v2.38.4 更新：
+· **最终全面体检修复 + 更换纯黑花嫁卡面 (`ayano_sfw.png`)**：
+  - 修复角色卡内嵌世界书 `UID 0/31` 重复行漂移（现与独立 `逆转高三世界书_v31.json` 100% 字节一致）；
+  - 清理桌面与旧版手机状态栏剩余 `inset:` CSS 简写，全面兼容旧版手机 WebView；
+  - 统一悬浮小手机厄什栗面板标题（去掉旧括号外号）。
 v2.38.3 更新：
 · **修复绫乃 SFW 命中 CDN 旧缓存**：SFW 槽位切换为全新未缓存文件名 `ayano_bridal_sfw.webp`（四通道均已验证纯黑花嫁 SHA-256 一致），彻底告别旧图缓存。
 v2.38.2 更新：
@@ -8743,7 +8748,7 @@ NZGS_NOTICE_END*/
         '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">' +
           '<div class="nzp-mini-av" style="width:42px;height:42px;flex-shrink:0;' + (ashOn ? '' : 'filter:grayscale(100%);') + '">' + renderImgTag(ashImgs.sfw, '厄什栗', '') + '</div>' +
           '<div style="min-width:0;flex:1;">' +
-            '<div style="font-size:13px;font-weight:900;color:#bfdbfe;">🌹 厄什栗（恶势力）· 白银之城联动</div>' +
+            '<div style="font-size:13px;font-weight:900;color:#bfdbfe;">🌹 厄什栗 · 白银之城联动</div>' +
             '<div style="font-size:10px;color:#dbeafe;">' + (ashOn ? '已启用 · 旧档将在 1–2 轮内自然初遇（进厂前健康线）' : '未激活（勾选下方开关即可在高中/大学启用）') + '</div>' +
           '</div>' +
         '</div>' +
